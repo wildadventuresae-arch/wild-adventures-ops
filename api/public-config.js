@@ -7,6 +7,6 @@ export default function handler(req, res) {
   res.statusCode = 200;
   res.end(JSON.stringify({
     supabaseUrl: url, supabaseAnonKey: key,
-    features: { whatsapp: !!(process.env.WA_TOKEN && process.env.WA_PHONE_NUMBER_ID), calendar: !!(process.env.GOOGLE_SERVICE_ACCOUNT && process.env.GOOGLE_CALENDAR_ID), ai: !!process.env.ANTHROPIC_API_KEY },
+    features: { whatsapp: !!(process.env.WA_TOKEN && process.env.WA_PHONE_NUMBER_ID), calendar: !!(process.env.GOOGLE_SERVICE_ACCOUNT && process.env.GOOGLE_CALENDAR_ID), ai: !!process.env.ANTHROPIC_API_KEY, web: !!process.env.WEB_BOOKING_SECRET },
   }));
 }

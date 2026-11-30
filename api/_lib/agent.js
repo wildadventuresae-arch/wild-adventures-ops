@@ -186,7 +186,7 @@ export async function confirmBooking(id, { notify = true, by = '' } = {}, d) {
     if (!to) out.whatsapp = 'no_phone';
     else {
       const conv = (await db.get('wa_conv', digits(to))) || newConv(to);
-      const lang = conv.lang || 'en';
+      const lang = conv.lang || b.lang || 'en';
       const text = ag ? agentMsg(cat, b, ag) : tx(lang).confirm({ name: firstName(b.client), date: fmtLong(b.date, lang), time: b.time, activity: svcLabel(cat, b), options: (b.options || []).map((k) => cat.OPTIONS[k]?.[0]).join(', '), rest: c.rest, restTxt: aed(c.rest) });
       const template = ag
         ? { name: process.env.WA_TPL_AGENT, lang: 'fr', params: [ag.name, b.num, b.client, fmtLong(b.date), b.time, svcLabel(cat, b), aed(c.agentPart), c.agentOwes > 0.01 ? 'À reverser à Wild : ' + aed(c.agentOwes) : c.agentOwes < -0.01 ? 'Wild vous doit : ' + aed(-c.agentOwes) : 'Réglé'] }

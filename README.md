@@ -28,6 +28,7 @@ api/             fonctions serveur Vercel
   booking-sync.js    modification / annulation : mise à jour de l'agenda
   wa-send.js         réponse manuelle depuis l'appli
   cron-feedback.js   message de suivi de 20 h
+  web-booking.js     réservations envoyées par le site wildadventures.ae
   _lib/              agent IA, WhatsApp, Google Agenda, base de données, calculs
 supabase/schema.sql  la base de données (à exécuter une fois)
 tests/               tests automatiques (npm test)
@@ -106,6 +107,17 @@ Les messages envoyés par l'API sont facturés par Meta selon sa grille en vigue
 
 1. Sur [console.anthropic.com](https://console.anthropic.com) : crée une clé API → **ANTHROPIC_API_KEY**.
 2. Optionnel : **ANTHROPIC_MODEL** pour choisir un autre modèle Claude que celui par défaut.
+
+### 6 bis. Réservations du site wildadventures.ae
+
+Chaque réservation faite sur le site arrive dans l'appli en booking **Site web** (client direct, sans commission) et part dans Google Agenda. Le client reçoit sa confirmation WhatsApp depuis le numéro de l'appli : tout de suite s'il paie sur place, après le paiement s'il paie en ligne. Une confirmation ou une annulation faite dans WordPress (Bookings) est reportée dans l'appli.
+
+1. Choisis une longue phrase au hasard.
+2. Projet Vercel de l'appli : **WEB_BOOKING_SECRET** = cette phrase.
+3. Projet Vercel du site : **OPS_URL** = `https://wild-adventures-ops.vercel.app` et **OPS_SECRET** = la même phrase.
+4. Redeploy des deux projets.
+
+Les activités que l'appli ne connaît pas encore (V8 Sand Car, jetski…) arrivent en brouillon « à compléter » dans Booking.
 
 ### 7. Réglages dans l'appli
 

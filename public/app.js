@@ -249,7 +249,7 @@ function guideState(g){
 function alerts(){
   const A=[],n=now();
   S.bookings.filter(b=>b.feedback?.needsFollowUp&&!b.feedback.handled).forEach(b=>A.push({lvl:'crit',t:`Client mécontent : ${b.client}`,s:'« '+(b.feedback.answer||'').slice(0,90)+' »',btn:'Voir',fn:`openB('${b.id}')`}));
-  S.bookings.filter(b=>b.status==='draft').forEach(b=>A.push({lvl:'act',t:`Booking WhatsApp à valider : ${b.client||b.waFrom}`,s:(b.waRole==='agent'?'Agent '+(S.agents[b.agentId]?.name||''):'Client direct')+' · '+svcLabel(b),btn:'Valider',fn:`editBooking('${b.id}')`}));
+  S.bookings.filter(b=>b.status==='draft').forEach(b=>A.push({lvl:'act',t:`${b.source==='website'?'Réservation du site à compléter':'Booking WhatsApp à valider'} : ${b.client||b.waFrom}`,s:(b.source==='website'?'Site web':b.waRole==='agent'?'Agent '+(S.agents[b.agentId]?.name||''):'Client direct')+' · '+svcLabel(b),btn:'Valider',fn:`editBooking('${b.id}')`}));
   S.waConvs.filter(c=>c.needsHuman).forEach(c=>A.push({lvl:'act',t:`WhatsApp à traiter : ${convName(c)}`,s:c.lastText||'',btn:'Ouvrir',fn:`go('whatsapp');waOpen('${c.id}')`}));
   todayB().filter(b=>b.status==='riding'&&n>b.endMin).forEach(b=>A.push({lvl:'crit',t:`${(b.vehicles.join(' / ')||svcLabel(b))} retour en retard (+${n-b.endMin} min)`,s:`${b.client} · guide ${b.guide}`,btn:'Voir',fn:`openB('${b.id}')`}));
   todayB().filter(b=>stOf(b)==='late').forEach(b=>A.push({lvl:'crit',t:`${b.client} en retard (prévu ${b.time})`,s:'Relancer le client sur WhatsApp',btn:'Relancer',fn:`openB('${b.id}')`}));
@@ -389,7 +389,7 @@ function bkRow(b,multi){
   const c=calc(b),s=stOf(b);const showCash=c.rest>0&&live(b)&&b.status!=='riding'&&!(s==='arrived'&&blockers(b)[0]?.k==='pay');
   return `<div class="bkr s-${b.status==='riding'?'riding':s}" onclick="if(!event.target.closest('button,a,select,input'))openB('${b.id}')">
    <div class="bkt"><b>${b.status==='riding'?hm(b.startMin):b.time||'--:--'}</b>${multi?`<small>${fmtD(b.date)}</small>`:''}</div>
-   <div class="bkm"><div class="bkn">${esc(b.client||'Client à identifier')} ${memberTag(b)}</div>${b.status==='draft'?`<div class="bkp"><span class="pill p-warn">WhatsApp · ${b.waRole==='agent'?'agent '+esc(S.agents[b.agentId]?.name||''):'client direct'}</span>${(b.missing||[]).length?`<span class="pill p-crit">Manque : ${b.missing.map(missLbl).join(', ')}</span>`:''}</div>`:''}<div class="small muted">${b.num} · ${b.agentId?`<span class="t-or">${esc(S.agents[b.agentId].name)} ${calc(b).pct} %</span>`:esc(b.channel)}${b.vehicles.length?' · '+b.vehicles.join(' / '):''}${b.guide?' · guide '+esc(b.guide):''}</div>${chipsHtml(b)}</div>
+   <div class="bkm"><div class="bkn">${esc(b.client||'Client à identifier')} ${memberTag(b)}</div>${b.status==='draft'?`<div class="bkp"><span class="pill p-warn">${b.source==='website'?'Site web':'WhatsApp'} · ${b.waRole==='agent'?'agent '+esc(S.agents[b.agentId]?.name||''):'client direct'}</span>${(b.missing||[]).length?`<span class="pill p-crit">Manque : ${b.missing.map(missLbl).join(', ')}</span>`:''}</div>`:''}<div class="small muted">${b.num} · ${b.agentId?`<span class="t-or">${esc(S.agents[b.agentId].name)} ${calc(b).pct} %</span>`:esc(b.channel)}${b.vehicles.length?' · '+b.vehicles.join(' / '):''}${b.guide?' · guide '+esc(b.guide):''}</div>${chipsHtml(b)}</div>
    <div class="bkmoney"><div><small>Total</small><b>${aed(c.total)}</b></div><div><small>Agent</small><b class="t-or">${c.agentPart?aed(c.agentPart):'—'}</b></div><div><small>Wild</small><b class="t-ol">${aed(c.wildPart)}</b></div><div><small>Reste</small><b class="${c.rest>0?'t-crit':'t-ok'}">${c.rest>0?aed(c.rest):'Payé'}</b></div></div>
    <div class="bka"><div class="bkp">${pill(bStatus(b))}${readyPill(b)}</div>${cardAction(b)}${showCash?`<button class="btn sm wide" onclick="payModal('${b.id}')">Encaisser ${aed(c.rest)}</button>`:''}</div>
   </div>`;
@@ -1041,7 +1041,7 @@ VIEWS.new=()=>{
       ${M&&M.gear?`<div id="gear${i}">${(()=>{const items={};items[l.m]=+l.qty||1;const o={items,gear:F.gear};const h=gearBox(o,l.m,'S.F.gear.'+l.m,'fSoft()');F.gear=o.gear;return h})()}</div>`:''}`;
   };
   return `<div class="ph"><div><h1>${F.draft?'Valider le booking WhatsApp':F.id?'Modifier le booking':'Nouveau booking'}</h1><p>${F.draft?'Vérifie ce que l\'agent IA a compris, complète, puis valide':F.id?esc(bk(F.id).num):'Saisie rapide sur une seule page'}</p></div><button class="btn ghost" onclick="S.F=null;go('booking')">◀ Retour au Booking</button></div>
-  <div class="wz"><div class="g">${F.draft?`<div class="card wamsg"><h3>Message WhatsApp reçu · ${bk(F.id).waRole==='agent'?'agent '+esc(S.agents[bk(F.id).agentId]?.name||''):'client direct'}</h3><div class="copy">${esc(bk(F.id).waText||'')}</div>${(bk(F.id).missing||[]).length?`<div class="note bad">L'agent IA attend encore : ${bk(F.id).missing.map(missLbl).join(', ')}. Tu peux compléter toi-même.</div>`:''}</div>`:''}
+  <div class="wz"><div class="g">${F.draft?`<div class="card wamsg"><h3>${bk(F.id).source==='website'?'Réservation reçue du site':'Message WhatsApp reçu'} · ${bk(F.id).waRole==='agent'?'agent '+esc(S.agents[bk(F.id).agentId]?.name||''):'client direct'}</h3><div class="copy">${esc(bk(F.id).waText||bk(F.id).webSummary||'')}</div>${(bk(F.id).missing||[]).length?`<div class="note bad">L'agent IA attend encore : ${bk(F.id).missing.map(missLbl).join(', ')}. Tu peux compléter toi-même.</div>`:''}</div>`:''}
    <div class="card"><h3>Client</h3><div class="g fg4">
      <label class="fld"><span>Téléphone / WhatsApp</span><input value="${esc(F.phone)}" inputmode="tel" placeholder="+971 5X XXX XXXX" oninput="fPhone(this.value)"></label>
      <label class="fld"><span>Nom du client</span><input value="${esc(F.client)}" placeholder="Nom du client" oninput="S.F.client=this.value;fSoft()"></label>
@@ -1211,7 +1211,7 @@ function applyRemote(type,kind,id,data){
   const obj=kind==='booking'?normB(data):data;
   if(i>=0){Object.keys(arr[i]).forEach(k=>delete arr[i][k]);Object.assign(arr[i],obj)}else arr.push(obj);
   if(kind==='wa_msg')arr.sort((a,b)=>(a.at||'').localeCompare(b.at||''));
-  if(kind==='booking'&&type!=='delete'&&obj.status==='draft'&&i<0)toast('Nouveau booking WhatsApp à valider : '+(obj.client||obj.waFrom||''));
+  if(kind==='booking'&&type!=='delete'&&i<0){const m=obj.source==='website'?'Nouvelle réservation du site : '+(obj.client||'')+(obj.status==='draft'?' (à compléter)':''):obj.status==='draft'?'Nouveau booking WhatsApp à valider : '+(obj.client||obj.waFrom||''):'';if(m)toast(m)}
   softRender();return obj;
 }
 let _rq=0;function softRender(){if(S.view==='new'||$('#modal').innerHTML){S._pendingRender=true;return}cancelAnimationFrame(_rq);_rq=requestAnimationFrame(render)}
@@ -1258,7 +1258,7 @@ async function waSend(){const c=waConv(S.waSel),t=$('#waText').value.trim();if(!
 /* ---------- Réglages : automatisation, flotte, équipe ---------- */
 function autoSettingsHtml(){const F=STORE.features||{};const st=(ok,l)=>`<div class="row"><div class="grow"><b>${l}</b></div>${STORE.demo?'<span class="pill p-grey">Démo</span>':ok?'<span class="pill p-ok">Connecté</span>':'<span class="pill p-warn">À connecter</span>'}</div>`;
   return `<div class="card"><h3>Agent IA WhatsApp</h3>
-   ${st(F.whatsapp,'WhatsApp Business')}${st(F.calendar,'Google Agenda')}${st(F.ai,'Agent IA (Claude)')}
+   ${st(F.whatsapp,'WhatsApp Business')}${st(F.calendar,'Google Agenda')}${st(F.ai,'Agent IA (Claude)')}${st(F.web,'Réservations du site web')}
    <label class="cbox"><input type="checkbox" ${CFG.aiOn?'checked':''} onchange="CFG.aiOn=this.checked;render()"><span><b>L'agent IA répond aux messages</b><br><small class="muted">Il prépare les bookings (à valider), répond aux questions de prix et fait le suivi. Décoche pour tout gérer à la main.</small></span></label>
    <label class="cbox"><input type="checkbox" ${CFG.feedbackAgents?'checked':''} onchange="CFG.feedbackAgents=this.checked;render()"><span><b>Suivi satisfaction aussi pour les clients des agents</b><br><small class="muted">Message à 20 h (Dubaï) aux clients dont le tour est terminé, s'il y a un numéro.</small></span></label>
    <label class="fld"><span>Lien pour laisser un avis Google</span><input value="${esc(CFG.reviewUrl)}" placeholder="https://g.page/r/…/review" onchange="CFG.reviewUrl=this.value.trim();render();toast('Lien enregistré')"></label>

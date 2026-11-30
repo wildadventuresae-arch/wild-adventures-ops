@@ -1,0 +1,77 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { memDb } from '../api/_lib/db.js';
+import { calc, withDefaults } from '../api/_lib/catalog.js';
+import { handleWebEvent, bookingFromWeb, checkSecret, webId } from '../api/_lib/web.js';
+
+const NOW = Date.parse('2026-12-01T06:00:00Z');
+function deps() {
+  const sent = [];
+  const cal = { calls: [], async upsert(cat, b) { this.calls.push(['upsert', b.id]); return 'ev_' + b.id; }, async remove(id) { this.calls.push(['remove', id]); } };
+  const wa = { send: async (to, text, o = {}) => { sent.push({ to, text, template: o.template?.name }); return { id: 'w' + sent.length, via: 'template' }; } };
+  return { sent, cal, d: { db: memDb({ doc: { config: {} } }), now: () => NOW, wa, cal } };
+}
+const base = { ref: 'WA-AB12C', name: 'Ivan Petrov', phone: '+7 916 123 45 67', date: '2026-12-02', slot: '09:00', lang: 'ru' };
+
+test('buggy du site : client direct, total identique, taxi en option, confirmation WhatsApp', async () => {
+  const { d, sent, cal } = deps();
+  const p = { ...base, event: 'created', planId: 'x3-turbo-2', planName: 'Maverick X3 Turbo · 2 seats', minutes: 60, vehicles: 2, payment: 'arrival', total: 2320, extras: [{ id: 'taxi', amount: 400 }], summary: 'X3 · …' };
+  const r = await handleWebEvent(p, d);
+  assert.equal(r.status, 'created');
+  const b = await d.db.get('booking', webId(p.ref));
+  assert.equal(b.source, 'website'); assert.equal(b.channel, 'Site web'); assert.equal(b.agentId, '');
+  assert.deepEqual(b.items, { X32: 2 }); assert.equal(b.unit.X32, 960);
+  assert.deepEqual(b.options, ['transport']); assert.equal(b.oprice.transport, 400);
+  const c = calc(withDefaults({}), b);
+  assert.equal(c.total, 2320); assert.equal(c.agentPart, 0);
+  assert.deepEqual(cal.calls, [['upsert', b.id]]);
+  assert.equal(sent.length, 1); assert.equal(sent[0].to, '+79161234567');
+  assert.match(sent[0].text, /Ivan/);
+  assert.equal((await d.db.list('client')).length, 1);
+  // renvoi du même événement : rien en double
+  assert.equal((await handleWebEvent(p, d)).status, 'exists');
+  assert.equal(sent.length, 1);
+});
+
+test('paiement en ligne : pas de confirmation avant le paiement, puis payé sur le site', async () => {
+  const { d, sent } = deps();
+  await handleWebEvent({ ...base, event: 'created', planId: 'ktm-450', minutes: 60, vehicles: 1, payment: 'online', total: 523 }, d);
+  assert.equal(sent.length, 0);
+  let b = await d.db.get('booking', webId(base.ref));
+  assert.match(b.notes, /en attente/); assert.deepEqual(b.gear, { KTM: [] });
+  await handleWebEvent({ ref: base.ref, event: 'paid', total: 523 }, d);
+  b = await d.db.get('booking', webId(base.ref));
+  assert.equal(calc(withDefaults({}), b).rest, 0);
+  assert.equal(b.pays[0].mode, 'site');
+  assert.doesNotMatch(b.notes, /en attente/);
+  assert.equal(sent.length, 1);
+});
+
+test('safari partagé : tarifs du site conservés ; annulation retire l\'agenda', async () => {
+  const { d, cal } = deps();
+  await handleWebEvent({ ...base, slot: '15:00–15:30 pickup', event: 'created', planId: 'evening-shared', guests: { adult: 2, child: 1 }, tierPrices: { adult: 350, child: 150 }, payment: 'arrival', total: 850 }, d);
+  let b = await d.db.get('booking', webId(base.ref));
+  assert.deepEqual(b.safari, { adult: 2, child: 1 });
+  assert.equal(b.time, '15:00'); assert.match(b.notes, /15:00–15:30 pickup/);
+  assert.equal(calc(withDefaults({}), b).total, 850);
+  await handleWebEvent({ ref: base.ref, event: 'cancelled' }, d);
+  b = await d.db.get('booking', webId(base.ref));
+  assert.equal(b.status, 'cancelled');
+  assert.deepEqual(cal.calls.at(-1), ['remove', 'ev_' + b.id]);
+});
+
+test('activité inconnue de l\'appli (V8) : brouillon à compléter, rien envoyé', async () => {
+  const { d, sent } = deps();
+  const r = await handleWebEvent({ ...base, event: 'created', planId: 'v8-sand-car', planName: 'V8 Sand Car', payment: 'arrival', total: 2000 }, d);
+  assert.equal(r.status, 'draft'); assert.equal(sent.length, 0);
+  const b = await d.db.get('booking', webId(base.ref));
+  assert.match(b.notes, /V8 Sand Car/);
+});
+
+test('secret obligatoire', () => {
+  delete process.env.WEB_BOOKING_SECRET;
+  assert.equal(checkSecret('x'), false);
+  process.env.WEB_BOOKING_SECRET = 'abc123';
+  assert.equal(checkSecret('abc123'), true);
+  assert.equal(checkSecret('abc124'), false);
+});
