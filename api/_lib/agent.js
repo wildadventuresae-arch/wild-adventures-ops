@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import { withDefaults, calc, svcLabel, agentMsg, aed, digits, dubaiDate, dubaiTime, fmtLong, priceOf } from './catalog.js';
 import { tx } from './texts.js';
+import { TEMPLATE_NAMES } from './templates.js';
 
 const iso = (d) => new Date(d.now()).toISOString();
 const uid = () => crypto.randomUUID();
@@ -189,8 +190,8 @@ export async function confirmBooking(id, { notify = true, by = '' } = {}, d) {
       const lang = conv.lang || b.lang || 'en';
       const text = ag ? agentMsg(cat, b, ag) : tx(lang).confirm({ name: firstName(b.client), date: fmtLong(b.date, lang), time: b.time, activity: svcLabel(cat, b), options: (b.options || []).map((k) => cat.OPTIONS[k]?.[0]).join(', '), rest: c.rest, restTxt: aed(c.rest) });
       const template = ag
-        ? { name: process.env.WA_TPL_AGENT, lang: 'fr', params: [ag.name, b.num, b.client, fmtLong(b.date), b.time, svcLabel(cat, b), aed(c.agentPart), c.agentOwes > 0.01 ? 'À reverser à Wild : ' + aed(c.agentOwes) : c.agentOwes < -0.01 ? 'Wild vous doit : ' + aed(-c.agentOwes) : 'Réglé'] }
-        : { name: process.env.WA_TPL_CONFIRM, lang, params: [firstName(b.client) || 'there', fmtLong(b.date, lang), b.time, svcLabel(cat, b), c.rest > 0 ? aed(c.rest) : '0 AED'] };
+        ? { name: TEMPLATE_NAMES.agent, lang: 'fr', params: [ag.name, b.num, b.client, fmtLong(b.date), b.time, svcLabel(cat, b), aed(c.agentPart), c.agentOwes > 0.01 ? 'À reverser à Wild : ' + aed(c.agentOwes) : c.agentOwes < -0.01 ? 'Wild vous doit : ' + aed(-c.agentOwes) : 'Réglé'] }
+        : { name: TEMPLATE_NAMES.confirm, lang, params: [firstName(b.client) || 'there', fmtLong(b.date, lang), b.time, svcLabel(cat, b), c.rest > 0 ? aed(c.rest) : '0 AED'] };
       try {
         const r = await d.wa.send(to, text, { lastInAt: conv.lastInAt, template });
         await logMsg(db, d, { phone: to, dir: 'out', text, by: by || 'staff', waId: r.id || undefined, via: r.via });
@@ -242,7 +243,7 @@ export async function runFeedback(d, { date } = {}) {
     const lang = conv.lang || 'en';
     const text = tx(lang).feedback({ name: firstName(b.client) });
     try {
-      const r = await d.wa.send(b.phone, text, { lastInAt: conv.lastInAt, template: { name: process.env.WA_TPL_FEEDBACK, lang, params: [firstName(b.client) || 'there'] } });
+      const r = await d.wa.send(b.phone, text, { lastInAt: conv.lastInAt, template: { name: TEMPLATE_NAMES.feedback, lang, params: [firstName(b.client) || 'there'] } });
       await logMsg(db, d, { phone: b.phone, dir: 'out', text, by: 'ai', waId: r.id || undefined, via: r.via });
       b.feedback = { askedAt: iso(d), via: r.via };
       b.history = [...(b.history || []), { t: dubaiTime(d.now()), x: 'Message de suivi envoyé (satisfaction)' }];

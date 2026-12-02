@@ -2,7 +2,9 @@
 
 WhatsApp n'autorise un message libre que dans les **24 h** qui suivent le dernier message reçu du contact. Au-delà, il faut un **modèle approuvé par Meta**. L'appli choisit toute seule entre message libre et modèle.
 
-Crée les modèles dans **WhatsApp Manager > Modèles de messages**, avec **exactement ces noms**, et les variables **dans cet ordre**. Crée chaque modèle en anglais (`en`) et en français (`fr`), puis indique les langues créées dans `WA_TEMPLATE_LANGS` (par exemple `en,fr`). C'est Meta qui fixe la catégorie (*Utility* ou *Marketing*) à l'approbation, ce qui change le prix par message.
+**Le plus simple :** dans l'appli, Réglages > Agent IA WhatsApp > Modèles WhatsApp > **Créer**. L'appli crée les 6 modèles chez Meta et affiche leur statut.
+
+Sinon, crée les modèles dans **WhatsApp Manager > Modèles de messages**, avec **exactement ces noms**, et les variables **dans cet ordre**. Crée chaque modèle en anglais (`en`) et en français (`fr`), puis indique les langues créées dans `WA_TEMPLATE_LANGS` (par exemple `en,fr`). C'est Meta qui fixe la catégorie (*Utility* ou *Marketing*) à l'approbation, ce qui change le prix par message.
 
 ## 1. `wa_booking_confirmation` — confirmation au client direct (sans commission)
 
@@ -38,7 +40,8 @@ Client : {{3}}
 Date : {{4}} à {{5}}
 Activité : {{6}}
 Votre commission : {{7}}
-{{8}}
+Solde : {{8}}
+Merci pour votre confiance !
 ```
 
 **en**
@@ -49,7 +52,8 @@ Client: {{3}}
 Date: {{4}} at {{5}}
 Activity: {{6}}
 Your commission: {{7}}
-{{8}}
+Balance: {{8}}
+Thank you for your trust!
 ```
 
 ## 3. `wa_feedback_request` — message de 20 h

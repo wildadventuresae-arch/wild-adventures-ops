@@ -127,7 +127,7 @@ test('validation : agent reçoit le récap avec commission ; client direct reço
   assert.doesNotMatch(sent[1].text, /Commission/);
   assert.match(sent[1].text, /confirmed|confirmée/);
   assert.match(sent[1].text, /880 AED/); // 2×550 −20 % membre
-  assert.equal(r2.whatsapp, 'sent_outside_window'); // pas de modèle configuré dans le test
+  assert.equal(r2.whatsapp, 'template'); // hors fenêtre de 24 h : modèle wa_booking_confirmation
   assert.equal((await d.db.get('booking', 'b2')).calEventId.startsWith('ev_'), true);
 });
 
