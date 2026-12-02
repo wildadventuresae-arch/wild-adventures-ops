@@ -1,5 +1,37 @@
 {
-  "crons": [{ "path": "/api/cron-feedback", "schedule": "0 16 * * *" }],
-  "functions": { "api/*.js": { "maxDuration": 30 } },
-  "headers": [{ "source": "/(.*)", "headers": [{ "key": "X-Frame-Options", "value": "DENY" }, { "key": "Referrer-Policy", "value": "same-origin" }] }]
+  "crons": [
+    {
+      "path": "/api/cron-feedback",
+      "schedule": "0 16 * * *"
+    }
+  ],
+  "functions": {
+    "api/*.js": {
+      "maxDuration": 30
+    }
+  },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "same-origin"
+        }
+      ]
+    },
+    {
+      "source": "/((?:index\\.html|app\\.js|store\\.js|app\\.css|sw\\.js|manifest\\.json)?)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, must-revalidate"
+        }
+      ]
+    }
+  ]
 }
