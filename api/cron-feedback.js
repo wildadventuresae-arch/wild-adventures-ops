@@ -7,6 +7,8 @@ export default async function handler(req, res) {
   try {
     const d = makeDeps();
     if (!d.wa) return send(res, 200, { skipped: 'WhatsApp non configuré' });
+    // Sans agent IA, personne ne trierait les réponses ni n'enverrait le lien d'avis au bon moment : on n'envoie pas la question.
+    if (!d.claude) return send(res, 200, { skipped: 'agent IA non connecté' });
     return send(res, 200, await runFeedback(d));
   } catch (e) { return fail(res, e); }
 }
