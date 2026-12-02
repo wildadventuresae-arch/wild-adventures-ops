@@ -1,13 +1,14 @@
 // Diagnostic des connexions (direction) : Google Agenda et WhatsApp, avec le message d'erreur exact.
 import { send, fail, requireStaff } from './_lib/http.js';
 import { makeDb } from './_lib/db.js';
-import { makeCalendar } from './_lib/calendar.js';
+import { lazyCalendar } from './_lib/calendar.js';
 
 export default async function handler(req, res) {
   try {
-    await requireStaff(req, makeDb(), ['owner', 'manager']);
+    const db = makeDb();
+    await requireStaff(req, db, ['owner', 'manager']);
     const out = {};
-    try { out.calendar = { ok: true, ...(await makeCalendar().check()) }; } catch (e) { out.calendar = { ok: false, error: e.message }; }
+    try { const c = lazyCalendar(db); if (!c) throw new Error('GOOGLE_CALENDAR_ID manquant'); out.calendar = { ok: true, ...(await c.check()) }; } catch (e) { out.calendar = { ok: false, error: e.message }; }
     try {
       const v = process.env.WA_API_VERSION || 'v21.0';
       const r = await fetch(`https://graph.facebook.com/${v}/${process.env.WA_PHONE_NUMBER_ID}?fields=display_phone_number,verified_name,quality_rating`, { headers: { Authorization: 'Bearer ' + process.env.WA_TOKEN } });

@@ -75,3 +75,16 @@ test('secret obligatoire', () => {
   assert.equal(checkSecret('abc123'), true);
   assert.equal(checkSecret('abc124'), false);
 });
+
+test('clé Google : tolère les guillemets, refuse un contenu incomplet ; repli sur la clé déposée en base', async () => {
+  const { parseAccount, loadServiceAccount } = await import('../api/_lib/calendar.js');
+  const k = { type: 'service_account', client_email: 'r@x.iam.gserviceaccount.com', private_key: '-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----\\n' };
+  assert.equal(parseAccount("'" + JSON.stringify(k) + "'").client_email, k.client_email);
+  assert.throws(() => parseAccount('wild-ops-agenda-1234.json'), /JSON complet/);
+  process.env.GOOGLE_SERVICE_ACCOUNT = 'abc123';
+  const db = memDb();
+  assert.equal(await loadServiceAccount(db), null);
+  await db.putSecret('google_service_account', JSON.stringify(k));
+  assert.equal((await loadServiceAccount(db)).client_email, k.client_email);
+  delete process.env.GOOGLE_SERVICE_ACCOUNT;
+});

@@ -52,3 +52,14 @@ exception when duplicate_object then null; end $$;
 -- 5. Après avoir créé ton compte (Authentication > Users > Add user), donne-toi le rôle Direction :
 -- insert into public.staff_users (user_id, name, role)
 --   select id, 'Mourad', 'owner' from auth.users where email = 'TON_EMAIL';
+
+-- Secrets déposés depuis l'appli (clé Google) : aucune règle RLS, donc illisibles par l'appli,
+-- seulement par le serveur (clé service_role).
+create table if not exists public.secrets (
+  name text primary key,
+  value text not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.secrets enable row level security;
+revoke all on public.secrets from anon, authenticated;
+grant all on public.secrets to service_role;

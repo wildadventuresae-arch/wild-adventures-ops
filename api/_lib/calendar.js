@@ -95,3 +95,30 @@ export function makeCalendar({ sa = process.env.GOOGLE_SERVICE_ACCOUNT, calendar
     },
   };
 }
+
+// Agenda chargé à la demande : clé Google prise dans Vercel (GOOGLE_SERVICE_ACCOUNT) si elle est valide,
+// sinon dans la base (déposée depuis Réglages > Clé Google). null si rien n'est configuré.
+export async function loadServiceAccount(db) {
+  const env = process.env.GOOGLE_SERVICE_ACCOUNT;
+  if (env) { try { return parseAccount(env); } catch { /* clé Vercel invalide : on essaie la base */ } }
+  const saved = db && (await db.getSecret('google_service_account'));
+  return saved ? parseAccount(saved) : null;
+}
+
+export function lazyCalendar(db, { fetchImpl = fetch } = {}) {
+  const calendarId = process.env.GOOGLE_CALENDAR_ID;
+  if (!calendarId) return null;
+  let real = null;
+  const get = async () => {
+    if (real) return real;
+    const sa = await loadServiceAccount(db);
+    if (!sa) throw new Error('Clé Google manquante ou invalide (Réglages > Clé Google)');
+    real = makeCalendar({ sa, calendarId, fetchImpl });
+    return real;
+  };
+  return {
+    upsert: async (...a) => (await get()).upsert(...a),
+    remove: async (...a) => (await get()).remove(...a),
+    check: async () => (await get()).check(),
+  };
+}

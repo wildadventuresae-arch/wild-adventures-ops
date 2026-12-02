@@ -1,17 +1,18 @@
 // Outils communs aux fonctions Vercel.
 import { makeDb } from './db.js';
 import { makeWa } from './whatsapp.js';
-import { makeCalendar } from './calendar.js';
+import { lazyCalendar } from './calendar.js';
 import { makeClaude } from './claude.js';
 
 const tryMake = (fn) => { try { return fn(); } catch (e) { console.error('config:', e.message); return null; } };
 
 // Chaque service est optionnel : s'il n'est pas configuré, la fonction correspondante est simplement désactivée.
 export function makeDeps() {
+  const db = makeDb();
   return {
-    db: makeDb(),
+    db,
     wa: tryMake(() => makeWa()),
-    cal: tryMake(() => makeCalendar()),
+    cal: tryMake(() => lazyCalendar(db)),
     claude: tryMake(() => makeClaude()),
     now: () => Date.now(),
   };

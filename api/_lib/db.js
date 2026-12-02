@@ -43,6 +43,13 @@ export function makeDb({ url = process.env.SUPABASE_URL, key = process.env.SUPAB
       const rows = await req(`/staff_users?user_id=eq.${enc(userId)}&select=role,name`);
       return rows && rows[0] ? rows[0] : null;
     },
+    // Secrets (clé Google…) : table « secrets » lisible uniquement avec la clé de service.
+    async getSecret(name) {
+      try { const rows = await req(`/secrets?name=eq.${enc(name)}&select=value`); return rows && rows[0] ? rows[0].value : null; } catch { return null; }
+    },
+    async putSecret(name, value) {
+      await req('/secrets?on_conflict=name', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ name, value, updated_at: new Date().toISOString() }]) });
+    },
   };
 }
 
@@ -63,5 +70,7 @@ export function memDb(seed = {}) {
     async put(kind, id, data) { store.set(kind + '|' + id, structuredClone(data)); return data; },
     async del(kind, id) { store.delete(kind + '|' + id); },
     async staffRole() { return { role: 'owner', name: 'Test' }; },
+    async getSecret(name) { return store.get('secret|' + name) ?? null; },
+    async putSecret(name, value) { store.set('secret|' + name, value); },
   };
 }
