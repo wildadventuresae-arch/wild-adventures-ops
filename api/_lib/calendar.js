@@ -38,9 +38,20 @@ export function eventBody(cat, b, agents = {}) {
   };
 }
 
+// Tolère une clé collée avec des guillemets autour ou des retours à la ligne en trop.
+export function parseAccount(raw) {
+  let t = String(raw).trim();
+  if ((t.startsWith("'") && t.endsWith("'")) || (t.startsWith('"{') && t.endsWith('}"'))) t = t.slice(1, -1);
+  let a;
+  try { a = JSON.parse(t); } catch { throw new Error('GOOGLE_SERVICE_ACCOUNT : le contenu collé n\'est pas le fichier JSON complet'); }
+  if (!a.client_email || !a.private_key) throw new Error('GOOGLE_SERVICE_ACCOUNT : client_email ou private_key manquant');
+  a.private_key = a.private_key.replace(/\\n/g, '\n');
+  return a;
+}
+
 export function makeCalendar({ sa = process.env.GOOGLE_SERVICE_ACCOUNT, calendarId = process.env.GOOGLE_CALENDAR_ID, fetchImpl = fetch } = {}) {
   if (!sa || !calendarId) throw new Error('GOOGLE_SERVICE_ACCOUNT / GOOGLE_CALENDAR_ID manquants');
-  const account = typeof sa === 'string' ? JSON.parse(sa) : sa;
+  const account = typeof sa === 'string' ? parseAccount(sa) : sa;
   let token = null, exp = 0;
   async function auth() {
     if (token && Date.now() < exp) return token;
@@ -68,5 +79,19 @@ export function makeCalendar({ sa = process.env.GOOGLE_SERVICE_ACCOUNT, calendar
       return (await call('POST', '', body)).id;
     },
     async remove(eventId) { if (eventId) await call('DELETE', '/' + encodeURIComponent(eventId)); },
+    // Diagnostic : connexion Google + droit d'écrire dans l'agenda
+    async check() {
+      const r = await fetchImpl(`https://www.googleapis.com/calendar/v3/users/me/calendarList/${encodeURIComponent(calendarId)}`, { headers: { Authorization: 'Bearer ' + (await auth()) } });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) return { name: j.summary, role: j.accessRole, robot: account.client_email };
+      // Le robot n'a pas encore « accepté » l'agenda partagé : on l'ajoute à sa liste.
+      if (r.status === 404) {
+        const a = await fetchImpl('https://www.googleapis.com/calendar/v3/users/me/calendarList', { method: 'POST', headers: { Authorization: 'Bearer ' + (await auth()), 'Content-Type': 'application/json' }, body: JSON.stringify({ id: calendarId }) });
+        const k = await a.json().catch(() => ({}));
+        if (a.ok) return { name: k.summary, role: k.accessRole, robot: account.client_email };
+        throw new Error('Agenda introuvable ou non partagé avec ' + account.client_email + ' (' + (k.error?.message || a.status) + ')');
+      }
+      throw new Error('Google Agenda: ' + (j.error?.message || r.status));
+    },
   };
 }
