@@ -47,6 +47,11 @@ export function makeDb({ url = process.env.SUPABASE_URL, key = process.env.SUPAB
     async getSecret(name) {
       try { const rows = await req(`/secrets?name=eq.${enc(name)}&select=value`); return rows && rows[0] ? rows[0].value : null; } catch { return null; }
     },
+    async listSecrets(prefix) {
+      const rows = await req(`/secrets?name=like.${enc(prefix + '*')}&select=name,value`);
+      return rows || [];
+    },
+    async delSecret(name) { await req(`/secrets?name=eq.${enc(name)}`, { method: 'DELETE' }); },
     async putSecret(name, value) {
       await req('/secrets?on_conflict=name', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify([{ name, value, updated_at: new Date().toISOString() }]) });
     },
@@ -71,6 +76,13 @@ export function memDb(seed = {}) {
     async del(kind, id) { store.delete(kind + '|' + id); },
     async staffRole() { return { role: 'owner', name: 'Test' }; },
     async getSecret(name) { return store.get('secret|' + name) ?? null; },
+    async listSecrets(prefix) {
+      const rows = await req(`/secrets?name=like.${enc(prefix + '*')}&select=name,value`);
+      return rows || [];
+    },
+    async delSecret(name) { await req(`/secrets?name=eq.${enc(name)}`, { method: 'DELETE' }); },
     async putSecret(name, value) { store.set('secret|' + name, value); },
+    async listSecrets(prefix) { return [...store.entries()].filter(([k]) => k.startsWith('secret|' + prefix)).map(([k, value]) => ({ name: k.slice(7), value })); },
+    async delSecret(name) { store.delete('secret|' + name); },
   };
 }

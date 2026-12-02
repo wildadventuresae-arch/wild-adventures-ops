@@ -2,7 +2,8 @@
 // elle devient un booking « Site web » (client direct, sans commission) dans l'appli.
 import crypto from 'node:crypto';
 import { r2, digits, dubaiTime, calc } from './catalog.js';
-import { loadCat, confirmBooking, syncBooking } from './agent.js';
+import { loadCat, confirmBooking, syncBooking, ping } from './agent.js';
+import { svcLabel, fmtLong } from './catalog.js';
 
 // Modèles du site → codes de l'appli
 export const PLAN_CODES = {
@@ -121,6 +122,7 @@ export async function handleWebEvent(p, d) {
     b = bookingFromWeb(p, cat, d.now());
     await db.put('booking', id, b);
     await upsertClient(db, b);
+    await ping(d, { title: 'Nouvelle réservation du site', body: `${b.client} · ${b.status === 'draft' ? (p.planName || 'activité à compléter') : svcLabel(cat, b)} · ${fmtLong(b.date)} ${b.time} · ${p.total} AED`, url: '/#booking', tag: 'web-' + b.id });
     if (b.status === 'draft') return { id, status: 'draft' };
     // Paiement sur place : confirmation tout de suite. Paiement en ligne : après le paiement.
     const waitPay = p.payment === 'online' && !p.paid;

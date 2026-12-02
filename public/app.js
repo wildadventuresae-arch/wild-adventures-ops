@@ -1260,6 +1260,17 @@ async function uploadGoogleKey(inp){const f=inp.files&&inp.files[0];const el=doc
   try{const json=await f.text();const r=await STORE.api('/api/google-key',{json});el.innerHTML='✅ Connecté à l\'agenda « '+esc(r.calendar||'')+' ». Tu peux supprimer le fichier de ton ordinateur.';STORE.features.calendar=true;}
   catch(e){el.textContent='❌ '+e.message}finally{inp.value=''}}
 const WA_BUSINESS='971563331185';
+const b64ToBytes=s=>{const p='='.repeat((4-s.length%4)%4);const b=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(b,c=>c.charCodeAt(0))};
+async function enablePush(){const el=document.getElementById('pushState');const say=t=>{if(el)el.innerHTML=t};
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
+    say(/iPhone|iPad/.test(navigator.userAgent)?'Sur iPhone : dans Safari, touche <b>Partager</b> > <b>Sur l\'écran d\'accueil</b>, puis ouvre l\'appli depuis la nouvelle icône et reviens ici.':'Ce navigateur ne gère pas les notifications.');return}
+  try{say('Activation…');const reg=await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
+    const perm=await Notification.requestPermission();if(perm!=='granted'){say('Notifications refusées. Autorise-les dans les réglages du téléphone (Notifications > Wild Ops).');return}
+    const {publicKey}=await STORE.api('/api/push',{action:'key'});
+    let sub=await reg.pushManager.getSubscription();if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64ToBytes(publicKey)});
+    const r=await STORE.api('/api/push',{action:'subscribe',subscription:sub.toJSON()});
+    say('✅ Activées sur cet appareil'+(r.sent?' · une notification de test vient de partir':''));
+  }catch(e){say('❌ '+esc(e.message))}}
 function openCheckinQR(){
   const msg="Hi Wild Adventures! I'm at the camp 🏜️ (check-in)";
   const link='https://wa.me/'+WA_BUSINESS+'?text='+encodeURIComponent(msg);
@@ -1291,6 +1302,7 @@ function autoSettingsHtml(){const F=STORE.features||{};const st=(ok,l)=>`<div cl
    <label class="fld"><span>Lien pour laisser un avis Google</span><input value="${esc(CFG.reviewUrl)}" placeholder="https://g.page/r/…/review" onchange="CFG.reviewUrl=this.value.trim();render();toast('Lien enregistré')"></label>
    <p class="small muted" style="margin:0">Envoyé uniquement aux clients qui répondent positivement. Sans lien, ils reçoivent juste un remerciement.</p>
    <label class="fld"><span>WhatsApp du responsable (alerte client mécontent)</span><input value="${esc(CFG.ownerWa)}" placeholder="+971 5X XXX XXXX" onchange="CFG.ownerWa=this.value.trim();render();toast('Numéro enregistré')"></label>
+   <div class="row"><div class="grow"><b>Notifications sur ce téléphone</b><br><small class="muted">Nouvelle réservation du site, booking WhatsApp à valider, client mécontent. Sur iPhone : ouvre d'abord l'appli depuis son icône sur l'écran d'accueil.</small><div id="pushState" class="small"></div></div><button class="btn sm pri" onclick="enablePush()">Activer</button></div>
    <div class="row"><div class="grow"><b>QR code d'accueil</b><br><small class="muted">À afficher au comptoir : le client scanne, envoie un message, il reçoit la bienvenue et son arrivée est notée. Le suivi de 20 h part ensuite sans modèle payant.</small></div><button class="btn sm" onclick="openCheckinQR()">Afficher / imprimer</button></div>
    ${STORE.demo?'':`<div class="row"><div class="grow"><b>Connecté en tant que</b><small>${esc(STORE.profile?.name||'')} · ${esc(STORE.user?.email||'')}</small></div><button class="btn sm" onclick="STORE.logout()">Se déconnecter</button></div>`}</div>`}
 function vehicleModal(){modal(mh('Ajouter une machine')+`<div class="sb"><div class="g g2"><label class="fld"><span>Identifiant</span><input id="nvi" placeholder="ex. X2-05"></label><label class="fld"><span>Modèle</span><select id="nvm">${Object.entries(ACT).map(([k,m])=>`<option value="${k}">${esc(m.name)}</option>`).join('')}</select></label><label class="fld"><span>Heures moteur</span><input id="nvh" type="number" step="0.1" value="0"></label><label class="fld"><span>Prochain service à (h)</span><input id="nvs" type="number" value="50"></label></div></div><div class="sf"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn pri" onclick="addVehicle()">Ajouter</button></div>`)}

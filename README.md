@@ -132,6 +132,12 @@ La carte affiche « Connecté » pour WhatsApp, Google Agenda et l'agent IA quan
 
 ---
 
+## Notifications sur le téléphone
+
+Réglages > Agent IA WhatsApp > **Notifications sur ce téléphone** > **Activer**, sur chaque téléphone de l'équipe.
+Sur iPhone (iOS 16.4 ou plus), ajoute d'abord l'appli à l'écran d'accueil (Safari > Partager > Sur l'écran d'accueil) et ouvre-la depuis l'icône.
+Notifications envoyées : nouvelle réservation du site, booking WhatsApp à valider, client mécontent. Aucune clé à configurer : elles sont créées automatiquement.
+
 ## Au quotidien
 
 - **Booking > À valider** : les bookings préparés par l'agent IA. *Vérifier et valider* ouvre le formulaire pré-rempli avec le message WhatsApp d'origine. Tu corriges si besoin, puis *Valider et confirmer*.

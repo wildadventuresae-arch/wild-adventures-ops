@@ -4,6 +4,10 @@ import crypto from 'node:crypto';
 import { withDefaults, calc, svcLabel, agentMsg, aed, digits, dubaiDate, dubaiTime, fmtLong, priceOf } from './catalog.js';
 import { tx, LANGS } from './texts.js';
 import { TEMPLATE_NAMES } from './templates.js';
+import { notifyAll } from './push.js';
+
+// Notification téléphone : jamais bloquante.
+export const ping = (d, msg) => notifyAll(d.db, msg).catch((e) => console.error('push:', e.message));
 
 const iso = (d) => new Date(d.now()).toISOString();
 const uid = () => crypto.randomUUID();
@@ -127,6 +131,7 @@ export async function handleIncoming(m, d) {
     conv.draftId = draft.id;
     conv.stage = draft.missing.length ? 'collecting' : 'pending_validation';
     action = isNew ? 'draft_created' : 'draft_updated';
+    if (isNew) await ping(d, { title: 'Booking WhatsApp à valider', body: `${draft.client || conv.name || draft.phone} · ${svcLabel(cat, draft)}${draft.date ? ' · ' + fmtLong(draft.date) : ''}`, url: '/#booking', tag: 'draft-' + draft.id });
   }
   if (res.intent === 'cancel_request' || res.needs_human) conv.needsHuman = true;
   if (res.reply) await reply(d, conv, res.reply);
@@ -204,6 +209,7 @@ async function handleFeedback(m, conv, cat, d) {
     b.feedback.needsFollowUp = true;
     conv.needsHuman = true;
     b.history.push({ t: dubaiTime(d.now()), x: 'Client ' + (res.sentiment === 'neutral' ? 'mitigé' : 'mécontent') + ' (WhatsApp) : « ' + m.text.slice(0, 200) + ' » · pas de lien avis' });
+    await ping(d, { title: res.sentiment === 'neutral' ? 'Client mitigé' : '⚠️ Client mécontent', body: `${b.client} · « ${m.text.slice(0, 120)} »`, url: '/#actions', tag: 'fb-' + b.id });
     if (cat.CFG.ownerWa) {
       try { await d.wa.sendText(cat.CFG.ownerWa, `⚠️ Client ${res.sentiment === 'neutral' ? 'mitigé' : 'mécontent'} : ${b.client} (${b.phone})\n${b.num} · ${svcLabel(cat, b)}\n« ${m.text.slice(0, 300)} »`); } catch (e) { /* le responsable n'a pas écrit depuis 24 h : l'alerte reste visible dans l'appli */ }
     }
