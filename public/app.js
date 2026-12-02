@@ -1271,24 +1271,7 @@ async function enablePush(){const el=document.getElementById('pushState');const 
     const r=await STORE.api('/api/push',{action:'subscribe',subscription:sub.toJSON()});
     say('✅ Activées sur cet appareil'+(r.sent?' · une notification de test vient de partir':''));
   }catch(e){say('❌ '+esc(e.message))}}
-function openCheckinQR(){
-  const msg="Hi Wild Adventures! I'm at the camp 🏜️ (check-in)";
-  const link='https://wa.me/'+WA_BUSINESS+'?text='+encodeURIComponent(msg);
-  const w=window.open('','_blank');if(!w){toast('Autorise les fenêtres pop-up pour afficher le QR code');return}
-  w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QR code d'accueil · Wild Adventures</title>
-  <style>body{margin:0;font-family:system-ui,sans-serif;background:#f7efe2;color:#2b2118;display:grid;place-items:center;min-height:100vh}
-  .p{background:#fffaf2;border-radius:24px;padding:40px 48px;text-align:center;max-width:520px;box-shadow:0 10px 40px rgba(0,0,0,.08)}
-  h1{margin:16px 0 4px;font-size:34px;color:#e8620c}h2{margin:0 0 24px;font-weight:500;font-size:18px}
-  #qr svg{width:300px;height:300px}.l{margin-top:20px;font-size:15px;line-height:1.5}.n{margin-top:14px;font-weight:700;color:#2f6b3a}
-  @media print{body{background:#fff}.p{box-shadow:none}button{display:none}}</style></head>
-  <body><div class="p"><img src="${location.origin}/logo.png" alt="Wild Adventures" style="width:140px">
-  <h1>Welcome! · Bienvenue !</h1><h2>Scan to check in on WhatsApp</h2><div id="qr"></div>
-  <div class="l">📸 Scan with your phone camera and press <b>Send</b>.<br>Scannez avec l'appareil photo et appuyez sur <b>Envoyer</b>.<br>امسح الرمز واضغط إرسال</div>
-  <div class="n">WhatsApp +971 56 333 1185</div><p><button onclick="print()">Imprimer</button></p></div>
-  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"><\/script>
-  <script>var q=qrcode(0,'M');q.addData(${JSON.stringify(link)});q.make();document.getElementById('qr').innerHTML=q.createSvgTag({cellSize:8,margin:2,scalable:true});<\/script></body></html>`);
-  w.document.close();
-}
+function openCheckinQR(){window.open('/qr.html','_blank')}
 async function waTemplates(action){const el=document.getElementById('tplState');if(!el)return;el.textContent=action==='create'?'Création en cours…':'Lecture…';
   try{const r=await STORE.api('/api/wa-templates',{action});const rows=(r.results||r.templates||[]);
    const lbl=x=>({APPROVED:'✅ approuvé',PENDING:'⏳ en attente de Meta',REJECTED:'❌ refusé'}[x]||x);
