@@ -1259,6 +1259,25 @@ async function waSend(){const c=waConv(S.waSel),t=$('#waText').value.trim();if(!
 async function uploadGoogleKey(inp){const f=inp.files&&inp.files[0];const el=document.getElementById('gkState');if(!f||!el)return;el.textContent='Vérification de la clé…';
   try{const json=await f.text();const r=await STORE.api('/api/google-key',{json});el.innerHTML='✅ Connecté à l\'agenda « '+esc(r.calendar||'')+' ». Tu peux supprimer le fichier de ton ordinateur.';STORE.features.calendar=true;}
   catch(e){el.textContent='❌ '+e.message}finally{inp.value=''}}
+const WA_BUSINESS='971563331185';
+function openCheckinQR(){
+  const msg="Hi Wild Adventures! I'm at the camp 🏜️ (check-in)";
+  const link='https://wa.me/'+WA_BUSINESS+'?text='+encodeURIComponent(msg);
+  const w=window.open('','_blank');if(!w){toast('Autorise les fenêtres pop-up pour afficher le QR code');return}
+  w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QR code d'accueil · Wild Adventures</title>
+  <style>body{margin:0;font-family:system-ui,sans-serif;background:#f7efe2;color:#2b2118;display:grid;place-items:center;min-height:100vh}
+  .p{background:#fffaf2;border-radius:24px;padding:40px 48px;text-align:center;max-width:520px;box-shadow:0 10px 40px rgba(0,0,0,.08)}
+  h1{margin:16px 0 4px;font-size:34px;color:#e8620c}h2{margin:0 0 24px;font-weight:500;font-size:18px}
+  #qr svg{width:300px;height:300px}.l{margin-top:20px;font-size:15px;line-height:1.5}.n{margin-top:14px;font-weight:700;color:#2f6b3a}
+  @media print{body{background:#fff}.p{box-shadow:none}button{display:none}}</style></head>
+  <body><div class="p"><img src="${location.origin}/logo.png" alt="Wild Adventures" style="width:140px">
+  <h1>Welcome! · Bienvenue !</h1><h2>Scan to check in on WhatsApp</h2><div id="qr"></div>
+  <div class="l">📸 Scan with your phone camera and press <b>Send</b>.<br>Scannez avec l'appareil photo et appuyez sur <b>Envoyer</b>.<br>امسح الرمز واضغط إرسال</div>
+  <div class="n">WhatsApp +971 56 333 1185</div><p><button onclick="print()">Imprimer</button></p></div>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"><\/script>
+  <script>var q=qrcode(0,'M');q.addData(${JSON.stringify(link)});q.make();document.getElementById('qr').innerHTML=q.createSvgTag({cellSize:8,margin:2,scalable:true});<\/script></body></html>`);
+  w.document.close();
+}
 async function waTemplates(action){const el=document.getElementById('tplState');if(!el)return;el.textContent=action==='create'?'Création en cours…':'Lecture…';
   try{const r=await STORE.api('/api/wa-templates',{action});const rows=(r.results||r.templates||[]);
    const lbl=x=>({APPROVED:'✅ approuvé',PENDING:'⏳ en attente de Meta',REJECTED:'❌ refusé'}[x]||x);
@@ -1272,6 +1291,7 @@ function autoSettingsHtml(){const F=STORE.features||{};const st=(ok,l)=>`<div cl
    <label class="fld"><span>Lien pour laisser un avis Google</span><input value="${esc(CFG.reviewUrl)}" placeholder="https://g.page/r/…/review" onchange="CFG.reviewUrl=this.value.trim();render();toast('Lien enregistré')"></label>
    <p class="small muted" style="margin:0">Envoyé uniquement aux clients qui répondent positivement. Sans lien, ils reçoivent juste un remerciement.</p>
    <label class="fld"><span>WhatsApp du responsable (alerte client mécontent)</span><input value="${esc(CFG.ownerWa)}" placeholder="+971 5X XXX XXXX" onchange="CFG.ownerWa=this.value.trim();render();toast('Numéro enregistré')"></label>
+   <div class="row"><div class="grow"><b>QR code d'accueil</b><br><small class="muted">À afficher au comptoir : le client scanne, envoie un message, il reçoit la bienvenue et son arrivée est notée. Le suivi de 20 h part ensuite sans modèle payant.</small></div><button class="btn sm" onclick="openCheckinQR()">Afficher / imprimer</button></div>
    ${STORE.demo?'':`<div class="row"><div class="grow"><b>Connecté en tant que</b><small>${esc(STORE.profile?.name||'')} · ${esc(STORE.user?.email||'')}</small></div><button class="btn sm" onclick="STORE.logout()">Se déconnecter</button></div>`}</div>`}
 function vehicleModal(){modal(mh('Ajouter une machine')+`<div class="sb"><div class="g g2"><label class="fld"><span>Identifiant</span><input id="nvi" placeholder="ex. X2-05"></label><label class="fld"><span>Modèle</span><select id="nvm">${Object.entries(ACT).map(([k,m])=>`<option value="${k}">${esc(m.name)}</option>`).join('')}</select></label><label class="fld"><span>Heures moteur</span><input id="nvh" type="number" step="0.1" value="0"></label><label class="fld"><span>Prochain service à (h)</span><input id="nvs" type="number" value="50"></label></div></div><div class="sf"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn pri" onclick="addVehicle()">Ajouter</button></div>`)}
 function addVehicle(){const id=$('#nvi').value.trim().toUpperCase();if(!id)return toast('Indique un identifiant');if(veh(id))return toast('Cet identifiant existe déjà');S.vehicles.push(V(id,$('#nvm').value,+$('#nvh').value||0,+$('#nvs').value||50,'available'));closeModal();render();toast('Machine ajoutée')}
