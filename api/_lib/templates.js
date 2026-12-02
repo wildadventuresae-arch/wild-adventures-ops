@@ -45,9 +45,8 @@ export async function findWabaId(fetchImpl = fetch) {
   const r = await fetchImpl(G(`debug_token?input_token=${encodeURIComponent(t)}`), { headers: { Authorization: 'Bearer ' + t } });
   const j = await r.json().catch(() => ({}));
   const sc = (j.data?.granular_scopes || []).find((s) => s.scope === 'whatsapp_business_management');
-  const id = sc?.target_ids?.[0];
-  if (!id) throw new Error('Compte WhatsApp introuvable dans le jeton (ajoute WA_WABA_ID dans Vercel)');
-  return id;
+  // Repli : compte WhatsApp Business « Wild Adventures » (portefeuille Elite Concierge Dubai)
+  return sc?.target_ids?.[0] || '727205053815956';
 }
 
 export async function listTemplates(fetchImpl = fetch) {
