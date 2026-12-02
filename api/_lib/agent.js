@@ -2,7 +2,7 @@
 // deps = { db, wa, claude, cal, now() } : injectés pour pouvoir tout tester sans réseau.
 import crypto from 'node:crypto';
 import { withDefaults, calc, svcLabel, agentMsg, aed, digits, dubaiDate, dubaiTime, fmtLong, priceOf } from './catalog.js';
-import { tx } from './texts.js';
+import { tx, LANGS } from './texts.js';
 import { TEMPLATE_NAMES } from './templates.js';
 
 const iso = (d) => new Date(d.now()).toISOString();
@@ -32,6 +32,48 @@ async function reply(d, conv, text, by = 'ai') {
 }
 
 /* ---------- Message reçu ---------- */
+// Référence de réservation du site (WA-XXXXX) ou message du QR code d'accueil (« check-in »).
+export const REF_RE = /\bWA-[A-Z0-9]{4,12}\b/i;
+export const CHECKIN_RE = /check[\s-]?in/i;
+
+async function handleKeywords(m, conv, cat, d) {
+  if (!m.text || !d.wa) return null;
+  const db = d.db;
+  const ref = (m.text.match(REF_RE) || [])[0];
+  if (ref) {
+    const b = await db.get('booking', 'web-' + ref.toUpperCase());
+    if (!b || ['cancelled', 'noshow'].includes(b.status)) return null;
+    const lang = LANGS.includes(b.lang) ? b.lang : conv.lang || 'en';
+    conv.lang = conv.lang || lang;
+    if (!conv.name && b.client) conv.name = b.client;
+    const name = firstName(b.client) || '';
+    let text;
+    if (b.status === 'draft') text = tx(lang).received({ name, ref: ref.toUpperCase() });
+    else {
+      const c = calc(cat, b);
+      text = tx(lang).confirm({ name, date: fmtLong(b.date, lang), time: b.time, activity: svcLabel(cat, b), options: (b.options || []).map((k) => cat.OPTIONS[k]?.[0]).join(', '), rest: c.rest, restTxt: aed(c.rest) });
+    }
+    await reply(d, conv, text, 'auto');
+    b.history = b.history || [];
+    b.history.push({ t: dubaiTime(d.now()), x: 'Confirmation WhatsApp envoyée (le client a écrit depuis la page du site)' });
+    if (!b.phone) b.phone = '+' + digits(m.from);
+    await db.put('booking', b.id, b);
+    return { action: 'web_confirm', bookingId: b.id };
+  }
+  if (CHECKIN_RE.test(m.text) && /wild/i.test(m.text)) {
+    const today = dubaiDate(d.now());
+    const b = (await db.list('booking', { 'data->>date': 'eq.' + today })).find((x) => digits(x.phone) === digits(m.from) && !['cancelled', 'noshow', 'draft'].includes(x.status));
+    if (b) {
+      b.history = b.history || [];
+      b.history.push({ t: dubaiTime(d.now()), x: 'Arrivée signalée par WhatsApp (QR code d\'accueil)' });
+      await db.put('booking', b.id, b);
+    }
+    await reply(d, conv, tx(conv.lang || 'en').checkin({ name: firstName(b?.client || conv.name || m.name || '') }));
+    return { action: 'checkin', bookingId: b?.id || null };
+  }
+  return null;
+}
+
 export async function handleIncoming(m, d) {
   const db = d.db;
   if (await db.get('wa_msg', m.id)) return { action: 'duplicate' }; // Meta peut renvoyer le même webhook
@@ -48,8 +90,12 @@ export async function handleIncoming(m, d) {
   conv.unread = (conv.unread || 0) + 1;
   pushHist(conv, 'user', m.text || `[${m.type}]`);
 
+  // Messages préparés (bouton de la page de confirmation du site, QR code d'accueil) : réponse automatique, même sans l'agent IA.
+  const auto = await handleKeywords(m, conv, cat, d);
+  if (auto) { await db.put('wa_conv', conv.id, conv); return auto; }
+
   const humanActive = conv.human || (conv.humanUntil && conv.humanUntil > iso(d));
-  if (!cat.CFG.aiOn || humanActive) { await db.put('wa_conv', conv.id, conv); return { action: 'logged' }; }
+  if (!cat.CFG.aiOn || !d.claude || humanActive) { await db.put('wa_conv', conv.id, conv); return { action: 'logged' }; }
 
   if (!m.text) {
     conv.needsHuman = true;

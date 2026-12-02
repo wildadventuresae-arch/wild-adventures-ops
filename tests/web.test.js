@@ -8,7 +8,7 @@ const NOW = Date.parse('2026-12-01T06:00:00Z');
 function deps() {
   const sent = [];
   const cal = { calls: [], async upsert(cat, b) { this.calls.push(['upsert', b.id]); return 'ev_' + b.id; }, async remove(id) { this.calls.push(['remove', id]); } };
-  const wa = { send: async (to, text, o = {}) => { sent.push({ to, text, template: o.template?.name }); return { id: 'w' + sent.length, via: 'template' }; } };
+  const wa = { send: async (to, text, o = {}) => { sent.push({ to, text, template: o.template?.name }); return { id: 'w' + sent.length, via: 'template' }; }, sendText: async (to, text) => { sent.push({ to, text }); return 'w' + sent.length; } };
   return { sent, cal, d: { db: memDb({ doc: { config: {} } }), now: () => NOW, wa, cal } };
 }
 const base = { ref: 'WA-AB12C', name: 'Ivan Petrov', phone: '+7 916 123 45 67', date: '2026-12-02', slot: '09:00', lang: 'ru' };
@@ -87,4 +87,35 @@ test('clé Google : tolère les guillemets, refuse un contenu incomplet ; repli 
   await db.putSecret('google_service_account', JSON.stringify(k));
   assert.equal((await loadServiceAccount(db)).client_email, k.client_email);
   delete process.env.GOOGLE_SERVICE_ACCOUNT;
+});
+
+test('le client écrit sa référence depuis la page du site : confirmation envoyée tout de suite, même sans agent IA', async () => {
+  const { handleIncoming } = await import('../api/_lib/agent.js');
+  const { d, sent } = deps();
+  await handleWebEvent({ ...base, event: 'created', planId: 'ktm-450', minutes: 60, vehicles: 1, payment: 'online', total: 523 }, d);
+  assert.equal(sent.length, 0);
+  const r = await handleIncoming({ id: 'm1', from: '79161234567', name: 'Ivan', type: 'text', text: 'Hi Wild Adventures, about my booking wa-ab12c.', ts: NOW }, d);
+  assert.equal(r.action, 'web_confirm');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /Ivan/);
+  assert.match(sent[0].text, /Wild Adventures/);
+});
+
+test('QR code d\'accueil : message de bienvenue et arrivée notée sur le booking du jour', async () => {
+  const { handleIncoming } = await import('../api/_lib/agent.js');
+  const { d, sent } = deps();
+  await handleWebEvent({ ...base, date: '2026-12-01', event: 'created', planId: 'grizzly-350', minutes: 60, vehicles: 1, payment: 'arrival', total: 350 }, d);
+  sent.length = 0;
+  const r = await handleIncoming({ id: 'm2', from: '79161234567', name: 'Ivan', type: 'text', text: "Hi Wild Adventures! I'm at the camp 🏜️ (check-in)", ts: NOW }, d);
+  assert.equal(r.action, 'checkin');
+  assert.match(sent[0].text, /Welcome to Wild Adventures/);
+  const b = await d.db.get('booking', webId(base.ref));
+  assert.match(b.history.at(-1).x, /QR code/);
+});
+
+test('sans clé Anthropic, un message normal est seulement enregistré (pas d\'erreur)', async () => {
+  const { handleIncoming } = await import('../api/_lib/agent.js');
+  const { d, sent } = deps();
+  const r = await handleIncoming({ id: 'm3', from: '971500000001', name: 'Sam', type: 'text', text: 'Hello, price for a buggy?', ts: NOW }, d);
+  assert.equal(r.action, 'logged'); assert.equal(sent.length, 0);
 });
