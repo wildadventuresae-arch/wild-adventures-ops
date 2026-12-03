@@ -1261,16 +1261,31 @@ async function uploadGoogleKey(inp){const f=inp.files&&inp.files[0];const el=doc
   catch(e){el.textContent='❌ '+e.message}finally{inp.value=''}}
 const WA_BUSINESS='971563331185';
 const b64ToBytes=s=>{const p='='.repeat((4-s.length%4)%4);const b=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(b,c=>c.charCodeAt(0))};
+// Étape atteinte gardée sur l'appareil : si l'iPhone ferme l'appli pendant l'activation, on sait où elle s'est arrêtée.
+const pushStep=(t)=>{try{localStorage.setItem('wa_push_step',new Date().toISOString().slice(11,16)+' · '+t)}catch(e){}};
+const lastPushStep=()=>{try{return localStorage.getItem('wa_push_step')||''}catch(e){return ''}};
+function swRegister(){if(!STORE.demo&&'serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{})}
 async function enablePush(){const el=document.getElementById('pushState');const say=t=>{if(el)el.innerHTML=t};
   if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
     say(/iPhone|iPad/.test(navigator.userAgent)?'Sur iPhone : dans Safari, touche <b>Partager</b> > <b>Sur l\'écran d\'accueil</b>, puis ouvre l\'appli depuis la nouvelle icône et reviens ici.':'Ce navigateur ne gère pas les notifications.');return}
-  try{say('Activation…');const reg=await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
-    const perm=await Notification.requestPermission();if(perm!=='granted'){say('Notifications refusées. Autorise-les dans les réglages du téléphone (Notifications > Wild Ops).');return}
+  try{
+    // 1. La demande d'autorisation en premier, directement au toucher du bouton (exigence d'iOS).
+    pushStep('demande d\'autorisation');say('Autorisation…');
+    const perm=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+    if(perm!=='granted'){pushStep('refusée');say('Notifications refusées. Autorise-les dans Réglages de l\'iPhone > Notifications > Wild Ops, puis réessaie.');return}
+    // 2. Le service worker (déjà enregistré au démarrage de l'appli).
+    pushStep('service worker');say('Préparation…');
+    const reg=(await navigator.serviceWorker.getRegistration('/'))||(await navigator.serviceWorker.register('/sw.js'));
+    await navigator.serviceWorker.ready;
+    // 3. L'abonnement.
+    pushStep('abonnement');
     const {publicKey}=await STORE.api('/api/push',{action:'key'});
     let sub=await reg.pushManager.getSubscription();if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64ToBytes(publicKey)});
+    pushStep('enregistrement');
     const r=await STORE.api('/api/push',{action:'subscribe',subscription:sub.toJSON()});
+    pushStep('activées');
     say('✅ Activées sur cet appareil'+(r.sent?' · une notification de test vient de partir':''));
-  }catch(e){say('❌ '+esc(e.message))}}
+  }catch(e){pushStep('erreur : '+e.message);say('❌ '+esc(e.message))}}
 function openCheckinQR(){window.open('/qr.html','_blank')}
 async function waTemplates(action){const el=document.getElementById('tplState');if(!el)return;el.textContent=action==='create'?'Création en cours…':'Lecture…';
   try{const r=await STORE.api('/api/wa-templates',{action});const rows=(r.results||r.templates||[]);
@@ -1285,7 +1300,7 @@ function autoSettingsHtml(){const F=STORE.features||{};const st=(ok,l)=>`<div cl
    <label class="fld"><span>Lien pour laisser un avis Google</span><input value="${esc(CFG.reviewUrl)}" placeholder="https://g.page/r/…/review" onchange="CFG.reviewUrl=this.value.trim();render();toast('Lien enregistré')"></label>
    <p class="small muted" style="margin:0">Envoyé uniquement aux clients qui répondent positivement. Sans lien, ils reçoivent juste un remerciement.</p>
    <label class="fld"><span>WhatsApp du responsable (alerte client mécontent)</span><input value="${esc(CFG.ownerWa)}" placeholder="+971 5X XXX XXXX" onchange="CFG.ownerWa=this.value.trim();render();toast('Numéro enregistré')"></label>
-   <div class="row"><div class="grow"><b>Notifications sur ce téléphone</b><br><small class="muted">Nouvelle réservation du site, booking WhatsApp à valider, client mécontent. Sur iPhone : ouvre d'abord l'appli depuis son icône sur l'écran d'accueil.</small><div id="pushState" class="small"></div></div><button class="btn sm pri" onclick="enablePush()">Activer</button></div>
+   <div class="row"><div class="grow"><b>Notifications sur ce téléphone</b><br><small class="muted">Nouvelle réservation du site, booking WhatsApp à valider, client mécontent. Sur iPhone : ouvre d'abord l'appli depuis son icône sur l'écran d'accueil.</small><div id="pushState" class="small">${lastPushStep()&&!lastPushStep().includes('activées')?'Dernier essai : '+esc(lastPushStep()):''}</div></div><button class="btn sm pri" onclick="enablePush()">Activer</button></div>
    <div class="row"><div class="grow"><b>QR code d'accueil</b><br><small class="muted">À afficher au comptoir : le client scanne, envoie un message, il reçoit la bienvenue et son arrivée est notée. Le suivi de 20 h part ensuite sans modèle payant.</small></div><button class="btn sm" onclick="openCheckinQR()">Afficher / imprimer</button></div>
    ${STORE.demo?'':`<div class="row"><div class="grow"><b>Connecté en tant que</b><small>${esc(STORE.profile?.name||'')} · ${esc(STORE.user?.email||'')}</small></div><button class="btn sm" onclick="STORE.logout()">Se déconnecter</button></div>`}</div>`}
 function vehicleModal(){modal(mh('Ajouter une machine')+`<div class="sb"><div class="g g2"><label class="fld"><span>Identifiant</span><input id="nvi" placeholder="ex. X2-05"></label><label class="fld"><span>Modèle</span><select id="nvm">${Object.entries(ACT).map(([k,m])=>`<option value="${k}">${esc(m.name)}</option>`).join('')}</select></label><label class="fld"><span>Heures moteur</span><input id="nvh" type="number" step="0.1" value="0"></label><label class="fld"><span>Prochain service à (h)</span><input id="nvs" type="number" value="50"></label></div></div><div class="sf"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn pri" onclick="addVehicle()">Ajouter</button></div>`)}
@@ -1332,7 +1347,7 @@ function demoWhatsApp(){
       else{const o=document.querySelector('#role option[value="owner"]');if(o)o.textContent='Direction — '+r.profile.name}
       STORE.coll=collections;STORE.onRemote=applyRemote;
       if(first){STORE.prime();STORE.snap.clear();STORE.schedule()}else STORE.prime();
-      STORE.listen();
+      STORE.listen();swRegister();
     }
   }catch(e){console.error(e);if(boot)boot.innerHTML='<div class="card"><b>Impossible de charger les données.</b><p class="small">'+esc(e.message||e)+'</p><button class="btn pri" onclick="location.reload()">Réessayer</button></div>';return}
   if(boot)boot.remove();
