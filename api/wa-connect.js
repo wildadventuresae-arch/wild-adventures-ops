@@ -19,17 +19,19 @@ export default async function handler(req, res) {
     const st = async () => (await fetch(`https://graph.facebook.com/${v}/${phoneId}?fields=status,platform_type,code_verification_status`, { headers: H })).json();
 
     // Bascule 100 % API : 1) action "code" → SMS de vérification sur le numéro ; 2) action "verify" {code} → validation puis enregistrement.
+    const errTxt = (j) => [j.error?.message, j.error?.error_user_title, j.error?.error_user_msg, j.error?.code && 'code ' + j.error.code + (j.error.error_subcode ? '/' + j.error.error_subcode : '')].filter(Boolean).join(' · ') || JSON.stringify(j);
     if (body.action === 'code') {
-      const r = await fetch(`https://graph.facebook.com/${v}/${phoneId}/request_code`, { method: 'POST', headers: H, body: JSON.stringify({ code_method: 'SMS', language: 'en' }) });
+      const method = body.method === 'VOICE' ? 'VOICE' : 'SMS';
+      const r = await fetch(`https://graph.facebook.com/${v}/${phoneId}/request_code`, { method: 'POST', headers: H, body: JSON.stringify({ code_method: method, language: 'en' }) });
       const j = await r.json();
-      return send(res, 200, j.success ? { ok: true, action: 'code envoyé par SMS au numéro' } : { ok: false, error: j.error?.message || JSON.stringify(j) });
+      return send(res, 200, j.success ? { ok: true, action: method === 'VOICE' ? 'appel vocal lancé vers le numéro' : 'code envoyé par SMS au numéro' } : { ok: false, error: errTxt(j) });
     }
     if (body.action === 'verify') {
       const code = String(body.code || '').replace(/\D/g, '');
       if (code.length < 6) return send(res, 400, { ok: false, error: 'code à 6 chiffres attendu' });
       const r = await fetch(`https://graph.facebook.com/${v}/${phoneId}/verify_code`, { method: 'POST', headers: H, body: JSON.stringify({ code }) });
       const j = await r.json();
-      if (!j.success) return send(res, 200, { ok: false, error: j.error?.message || JSON.stringify(j) });
+      if (!j.success) return send(res, 200, { ok: false, error: errTxt(j) });
       /* vérifié : on enchaîne sur l'enregistrement ci-dessous */
     }
 
