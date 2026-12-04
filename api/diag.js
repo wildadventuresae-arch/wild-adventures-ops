@@ -23,7 +23,7 @@ export default async function handler(req, res) {
       const H = { Authorization: 'Bearer ' + process.env.WA_TOKEN };
       const waba = await findWabaId();
       const g = await (await fetch(`https://graph.facebook.com/${v}/${waba}/subscribed_apps`, { headers: H })).json();
-      const apps = (g.data || []).map((x) => x.whatsapp_business_api_data?.id || x.id).filter(Boolean);
+      const apps = (g.data || []).map((x) => (x.whatsapp_business_api_data?.id || x.id) + (x.override_callback_uri ? ' (override: ' + x.override_callback_uri + ')' : '')).filter(Boolean);
       let subscribed = apps.length > 0;
       let action = 'déjà abonnée';
       if (!subscribed) {
@@ -45,6 +45,13 @@ export default async function handler(req, res) {
         ? { ok: !!wa.active, url: wa.callback_url, fields: (wa.fields || []).map((f) => f.name || f), active: wa.active }
         : { ok: false, error: 'aucun webhook whatsapp_business_account configuré sur l’app' };
     } catch (e) { out.callback = { ok: false, error: e.message }; }
+    // État du numéro côté Cloud API : statut, type de plateforme (coexistence) et override de webhook éventuel.
+    try {
+      const v = process.env.WA_API_VERSION || 'v21.0';
+      const H = { Authorization: 'Bearer ' + process.env.WA_TOKEN };
+      const p = await (await fetch(`https://graph.facebook.com/${v}/${process.env.WA_PHONE_NUMBER_ID}?fields=display_phone_number,status,platform_type,webhook_configuration,code_verification_status`, { headers: H })).json();
+      out.telephone = p.error ? { ok: false, error: p.error.message } : { ok: true, status: p.status, plateforme: p.platform_type, verification: p.code_verification_status, webhook: p.webhook_configuration || null };
+    } catch (e) { out.telephone = { ok: false, error: e.message }; }
     // Dernier événement reçu par le webhook (preuve que Meta livre, ou pas).
     try { const last = await db.getSecret('wa_last_event'); out.dernierEvenement = last ? JSON.parse(last) : 'aucun événement reçu depuis la mise en place de la trace'; } catch (e) { out.dernierEvenement = { error: e.message }; }
     return send(res, 200, out);
