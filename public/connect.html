@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Connexion WhatsApp · Wild Adventures Ops</title>
+<style>
+:root{--bg:#f6f1e7;--card:#fff;--ink:#222;--muted:#777;--accent:#e8600a;--ok:#2e7d32;--crit:#c62828;--line:#e5ddcc}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#171310;--card:#211c17;--ink:#f0e9dd;--muted:#a79b8a;--line:#372f26}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;max-width:560px;width:100%;padding:28px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
+h1{font-size:22px;margin:0 0 6px}
+p{margin:8px 0;color:var(--muted)}
+ol{padding-left:20px;color:var(--muted)}
+button{font:inherit;cursor:pointer}
+.btn{background:var(--accent);color:#fff;border:0;border-radius:12px;padding:14px 22px;font-weight:700;font-size:17px;width:100%;margin-top:14px}
+.btn[disabled]{opacity:.6;cursor:default}
+.note{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:12px;font-size:14px}
+.ok{border-color:var(--ok);color:var(--ok)}
+.bad{border-color:var(--crit);color:var(--crit)}
+#log{font-size:13.5px;white-space:pre-wrap;color:var(--muted);margin-top:10px}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Connecter le WhatsApp au système</h1>
+  <p>Relie le <b>+971&nbsp;56&nbsp;333&nbsp;1185</b> à la plateforme WhatsApp Business <b>sans perdre l'application du téléphone</b> (coexistence). Le téléphone qui porte le numéro doit être à portée de main.</p>
+  <ol>
+    <li>Clique « Lancer la connexion » et connecte-toi avec un compte Facebook qui gère <b>Elite Concierge Dubai</b>.</li>
+    <li>Choisis <b>« Utiliser le numéro de l'application WhatsApp Business »</b> quand c'est proposé, puis le +971 56 333 1185.</li>
+    <li>Un <b>QR code</b> s'affiche : scanne-le avec l'appli <b>WhatsApp Business</b> du téléphone (un message avec un bouton « Scanner » y arrive aussi).</li>
+    <li>Termine le parcours : cette page confirme et active la réception.</li>
+  </ol>
+  <button class="btn" id="go" disabled>Chargement de Facebook…</button>
+  <div id="status"></div>
+  <div id="log"></div>
+</div>
+<script>
+const APP_ID='1683131176536441', CONFIG_ID='40322333470746312';
+const $=s=>document.querySelector(s);
+const log=t=>{$('#log').textContent+=t+'\n'};
+const status=(t,cls)=>{$('#status').innerHTML='<div class="note '+(cls||'')+'">'+t+'</div>'};
+let phoneId='', wabaId='';
+window.addEventListener('message',(e)=>{
+  if(!String(e.origin).endsWith('facebook.com'))return;
+  try{const d=JSON.parse(e.data);
+    if(d.type==='WA_EMBEDDED_SIGNUP'){
+      log('Étape Meta : '+(d.event||'')+' '+JSON.stringify(d.data||{}));
+      if(d.data&&d.data.phone_number_id){phoneId=d.data.phone_number_id;wabaId=d.data.waba_id||''}
+      if(d.event==='FINISH'||d.event==='FINISH_ONLY_WABA'){finish()}
+      if(d.event==='CANCEL')status('Parcours interrompu à l’étape « '+(d.data&&d.data.current_step||'?')+' ». Tu peux relancer.','bad');
+    }
+  }catch(_){/* messages non JSON ignorés */}
+});
+async function finish(){
+  status('Connexion Meta terminée. Activation de la réception…');
+  try{
+    const r=await fetch('/api/wa-connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone_number_id:phoneId,waba_id:wabaId})});
+    const j=await r.json();
+    log('Activation : '+JSON.stringify(j));
+    if(j.ok)status('✅ Numéro connecté ('+(j.status||'CONNECTED')+'). L’agent reçoit maintenant les messages. Tu peux fermer cette page et envoyer un WhatsApp de test.','ok');
+    else status('Connexion Meta faite, mais activation incomplète : '+(j.error||'')+'<br>Réessaie dans une minute ou préviens Claude.','bad');
+  }catch(e){status('Erreur d’activation : '+e.message,'bad')}
+}
+function launch(){
+  $('#go').disabled=true;
+  FB.login((resp)=>{
+    log('Réponse Facebook : '+JSON.stringify((resp&&resp.authResponse)?{code:'reçu'}:resp));
+    if(!(resp&&resp.authResponse)){$('#go').disabled=false;status('Connexion Facebook annulée ou refusée.','bad')}
+  },{
+    config_id:CONFIG_ID,
+    response_type:'code',
+    override_default_response_type:true,
+    extras:{setup:{},featureType:'whatsapp_business_app_onboarding',sessionInfoVersion:'3'}
+  });
+}
+window.fbAsyncInit=function(){
+  FB.init({appId:APP_ID,autoLogAppEvents:true,xfbml:true,version:'v23.0'});
+  $('#go').textContent='Lancer la connexion';$('#go').disabled=false;$('#go').onclick=launch;
+};
+(function(){const s=document.createElement('script');s.src='https://connect.facebook.net/fr_FR/sdk.js';s.async=true;s.defer=true;s.crossOrigin='anonymous';s.onerror=()=>status('Impossible de charger le SDK Facebook (bloqueur de pub ?). Désactive le bloqueur et recharge.','bad');document.head.appendChild(s)})();
+</script>
+</body>
+</html>
