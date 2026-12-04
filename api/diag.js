@@ -33,6 +33,18 @@ export default async function handler(req, res) {
       }
       out.webhook = { ok: subscribed, waba, action, apps };
     } catch (e) { out.webhook = { ok: false, error: e.message }; }
+    // Configuration du webhook au niveau de l'app (URL de rappel + champs) : lisible avec le jeton d'app id|secret.
+    try {
+      const v = process.env.WA_API_VERSION || 'v21.0';
+      const appId = process.env.WA_APP_ID || '1683131176536441';
+      const t = appId + '|' + process.env.WA_APP_SECRET;
+      const j = await (await fetch(`https://graph.facebook.com/${v}/${appId}/subscriptions?access_token=${encodeURIComponent(t)}`)).json();
+      if (j.error) throw new Error(j.error.message);
+      const wa = (j.data || []).find((x) => x.object === 'whatsapp_business_account');
+      out.callback = wa
+        ? { ok: !!wa.active, url: wa.callback_url, fields: (wa.fields || []).map((f) => f.name || f), active: wa.active }
+        : { ok: false, error: 'aucun webhook whatsapp_business_account configuré sur l’app' };
+    } catch (e) { out.callback = { ok: false, error: e.message }; }
     return send(res, 200, out);
   } catch (e) { return fail(res, e); }
 }
