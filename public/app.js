@@ -187,11 +187,13 @@ function prepHtml(b){const L=[...(b.demands.length?['<b>Demandes</b> : '+b.deman
 function gearSel(path,j,k,list,label,val,after){return `<select aria-label="${label}" onchange="${path}[${j}].${k}=this.value;${after||''}"><option value="">${label}</option>${list.map(x=>`<option ${x===val?'selected':''}>${x}</option>`).join('')}</select>`}
 function gearBox(o,m,path,after){const g=syncGear(o,m);return g.length?`<div class="gear"><b class="small">Équipement ${esc(ACT[m].short)} · tailles par pilote</b>${g.map((x,j)=>`<div class="gr"><b class="small">Pilote ${j+1}</b>${gearSel(path,j,'helmet',SIZES,'Casque',x.helmet,after)}${gearSel(path,j,'suit',SIZES,'Tenue',x.suit,after)}${gearSel(path,j,'boots',BOOTS,'Bottes',x.boots,after)}</div>`).join('')}</div>`:''}
 function gearModal(id){const b=bk(id);modal(mh('Tailles équipement',b.num+' · '+esc(b.client))+`<div class="sb">${gearMs(b).map(m=>gearBox(b,m,`bk('${id}').gear.${m}`)).join('')}</div><div class="sf"><button class="btn ghost" onclick="openB('${id}')">Retour</button><button class="btn pri" onclick="if(gearMissing(bk('${id}'))){toast('Complète toutes les tailles');return}logB(bk('${id}'),'Tailles équipement saisies');closeModal();render();openB('${id}')">Enregistrer</button></div>`)}
+/* Direction : contrat et briefing ne bloquent pas l'owner (jamais signés à sa place, les autres rôles gardent l'obligation) */
+const ownerFree=()=>S.role==='owner';
 function blockers(b){
   const out=[],c=calc(b);
   if(c.rest>0)out.push({k:'pay',lvl:'crit',label:'Paiement',detail:'Reste à encaisser : '+aed(c.rest),btn:'Encaisser',fn:`payModal('${b.id}')`});
-  if(!b.contract)out.push({k:'contract',lvl:'warn',label:'Contrat',detail:'Contrat non signé',btn:'Faire signer',fn:`contractModal('${b.id}')`});
-  if(!b.briefing)out.push({k:'brief',lvl:'warn',label:'Briefing',detail:'Briefing sécurité non validé',btn:'Lancer le briefing',fn:`briefModal('${b.id}')`});
+  if(!b.contract&&!ownerFree())out.push({k:'contract',lvl:'warn',label:'Contrat',detail:'Contrat non signé',btn:'Faire signer',fn:`contractModal('${b.id}')`});
+  if(!b.briefing&&!ownerFree())out.push({k:'brief',lvl:'warn',label:'Briefing',detail:'Briefing sécurité non validé',btn:'Lancer le briefing',fn:`briefModal('${b.id}')`});
   const need=fleetItems(b).reduce((a,[m,q])=>a+Math.max(0,q-(b.ext[m]||0)-assignedOf(b,m)),0);
   if(need>0)out.push({k:'veh',lvl:'warn',label:'Véhicules',detail:need+' véhicule(s) à assigner',btn:'Assigner',fn:`vehModal('${b.id}')`});
   if(gearMissing(b))out.push({k:'gear',lvl:'warn',label:'Tailles',detail:'Tailles casque / tenue / bottes à saisir',btn:'Saisir les tailles',fn:`gearModal('${b.id}')`});
@@ -391,7 +393,7 @@ function bkRow(b,multi){
    <div class="bkt"><b>${b.status==='riding'?hm(b.startMin):b.time||'--:--'}</b>${multi?`<small>${fmtD(b.date)}</small>`:''}</div>
    <div class="bkm"><div class="bkn">${esc(b.client||'Client à identifier')} ${memberTag(b)}</div>${b.status==='draft'?`<div class="bkp"><span class="pill p-warn">${b.source==='website'?'Site web':'WhatsApp'} · ${b.waRole==='agent'?'agent '+esc(S.agents[b.agentId]?.name||''):'client direct'}</span>${(b.missing||[]).length?`<span class="pill p-crit">Manque : ${b.missing.map(missLbl).join(', ')}</span>`:''}</div>`:''}<div class="small muted">${b.num} · ${b.agentId?`<span class="t-or">${esc(S.agents[b.agentId].name)} ${calc(b).pct} %</span>`:esc(b.channel)}${b.vehicles.length?' · '+b.vehicles.join(' / '):''}${b.guide?' · guide '+esc(b.guide):''}</div>${chipsHtml(b)}</div>
    <div class="bkmoney"><div><small>Total</small><b>${aed(c.total)}</b></div><div><small>Agent</small><b class="t-or">${c.agentPart?aed(c.agentPart):'—'}</b></div><div><small>Wild</small><b class="t-ol">${aed(c.wildPart)}</b></div><div><small>Reste</small><b class="${c.rest>0?'t-crit':['cancelled','noshow'].includes(b.status)?'muted':'t-ok'}">${c.rest>0?aed(c.rest):['cancelled','noshow'].includes(b.status)?'—':'Payé'}</b></div></div>
-   <div class="bka"><div class="bkp">${pill(bStatus(b))}${readyPill(b)}</div>${cardAction(b)}${showCash?`<button class="btn sm wide" onclick="payModal('${b.id}')">Encaisser ${aed(c.rest)}</button>`:''}</div>
+   <div class="bka"><div class="bkp">${pill(bStatus(b))}${readyPill(b)}</div>${cardAction(b)}${showCash?`<button class="btn sm wide" onclick="payModal('${b.id}')">Encaisser ${aed(c.rest)}</button>`:''}${live(b)?`<button class="btn sm wide" onclick="editBooking('${b.id}')">Modifier le booking</button>`:''}</div>
   </div>`;
 }
 function bkBreakdown(bs){
@@ -427,8 +429,17 @@ VIEWS.booking=()=>{
   <div class="legend"><span class="ci cm">Machine / safari</span><span class="ci co">Option</span><span class="ci cd">Demande client</span><span class="ci cg">Tailles équipement</span></div>
   <div class="bklist">${bs.map(b=>bkRow(b,multi)).join('')||`<div class="empty">Aucun booking${day===TODAY&&!multi?" aujourd'hui":''}. <button class="btn pri sm" onclick="newBooking()">+ BOOKING</button></div>`}</div>`;
 };
-function arrived(id){const b=bk(id);b.arrivedAt=now();const late=b.arrivedAt-toMin(b.time);logB(b,'Client arrivé'+(late>1?' ('+late+' min de retard)':' à l\'heure'));toast(b.client+' : arrivé');render()}
-function reopen(id){setTimeout(()=>calSync(id),50);const b=bk(id);b.status='up';b.arrivedAt=null;logB(b,'Booking réactivé');closeModal();render();toast('Booking réactivé')}
+/* Retard d'arrivée calculé avec la date (heure de Dubaï) : plus de « à l'heure » à 00:31 pour un booking de 16:30 */
+function bLate(b){if(b.arrivedAt==null)return null;
+  const sched=Date.parse(b.date+'T00:00:00Z')+toMin(b.time)*60000;
+  const act=Date.parse((b.arrivedDate||b.date)+'T00:00:00Z')+b.arrivedAt*60000;
+  return Math.round((act-sched)/60000)}
+function lateTxt(m){if(m==null)return '';const f=x=>x>=60?Math.floor(x/60)+' h '+(x%60?String(x%60).padStart(2,'0')+' min':''):x+' min';
+  return m>1?f(m)+' de retard':m<-1?'en avance de '+f(-m):'à l\'heure'}
+/* Les anciens bookings n'ont pas de date d'arrivée : au-delà de 3 h d'écart on n'affiche pas de jugement faux */
+const lateSafe=b=>{const m=bLate(b);return m==null?'':(b.arrivedDate||Math.abs(m)<=180)?' · '+lateTxt(m).trim():''};
+function arrived(id){const b=bk(id);b.arrivedAt=now();b.arrivedDate=TODAY;logB(b,'Client arrivé · '+lateTxt(bLate(b)).trim());toast(b.client+' : arrivé');render()}
+function reopen(id){setTimeout(()=>calSync(id),50);const b=bk(id);b.status='up';b.arrivedAt=null;b.arrivedDate=null;logB(b,'Booking réactivé');closeModal();render();toast('Booking réactivé')}
 
 function topSearch(i){if(S.view!=='booking')return;i.dataset.v='bk';S.bkQ=i.value;clearTimeout(S._qT);S._qT=setTimeout(()=>{render();const q=$('#q');q.focus();q.setSelectionRange(q.value.length,q.value.length)},250)}
 VIEWS.clients=()=>{
@@ -734,19 +745,20 @@ function priceBlock(b){const c=calc(b);
    <div class="split"><div><small>${b.agentId?esc(S.agents[b.agentId].name)+' · '+c.pct+' % activités':'Agent'}</small><b>${aed(c.agentPart)}</b></div><div><small>Part Wild</small><b>${aed(c.wildPart)}</b></div></div>
    <div class="line" style="margin-top:6px"><span class="muted">Payé</span><b>${b.pays.map(p=>PAYSHORT[p.mode]+' '+aed(p.amount)).join(' · ')||'—'}</b></div>
    <div class="line"><span class="muted">Reste à payer sur place</span><b class="${c.rest>0?'t-crit':'t-ok'}">${aed(c.rest)}</b></div>
+   ${(b.avoirs||[]).length?`<div class="line"><span class="muted">Avoir client (trop-perçu conservé)</span><b class="t-info">${aed(b.avoirs.reduce((s,a)=>s+a.amount,0))}</b></div>`:''}
    ${b.agentId?`<div class="line"><span class="muted">Solde avec l'agent</span><b class="${c.agentOwes>0.01?'t-or':c.agentOwes<-0.01?'t-info':'t-ok'}">${c.agentOwes>0.01?'Agent doit '+aed(c.agentOwes):c.agentOwes<-0.01?'Wild doit '+aed(-c.agentOwes):'Réglé'}</b></div>`:''}</div>`}
 function openB(id){
   const b=bk(id);if(!b)return;const s=stOf(b),c=calc(b);let main='';
   const it=(bl,k,l,okTxt)=>{const x=bl.find(y=>y.k===k);return`<div class="chk ${x?(x.lvl==='crit'?'bad':'no'):'ok'}"><div class="ic">${x?'!':'✓'}</div><b>${l}<small>${x?esc(x.detail):okTxt}</small></b>${x?`<button class="btn sm" onclick="${x.fn}">${x.btn}</button>`:''}</div>`};
-  const checklist=bl=>`<div class="g">${it(bl,'pay','Paiement','Payé')}${it(bl,'contract','Contrat','Signé')}${it(bl,'brief','Briefing','Complété')}${fleetItems(b).length?it(bl,'veh','Véhicules',b.vehicles.join(' / ')+(Object.values(b.ext).some(x=>x)?' + partenaire':'')):''}${gearMs(b).length?it(bl,'gear','Tailles équipement','Saisies'):''}${it(bl,'guide','Guide',b.guide)}${b.vehicles.length?it(bl,'mach','Machines prêtes','Contrôlées'):''}</div>`;
+  const checklist=bl=>`<div class="g">${it(bl,'pay','Paiement','Payé')}${ownerFree()?'':it(bl,'contract','Contrat','Signé')+it(bl,'brief','Briefing','Complété')}${fleetItems(b).length?it(bl,'veh','Véhicules',b.vehicles.join(' / ')+(Object.values(b.ext).some(x=>x)?' + partenaire':'')):''}${gearMs(b).length?it(bl,'gear','Tailles équipement','Saisies'):''}${it(bl,'guide','Guide',b.guide)}${b.vehicles.length?it(bl,'mach','Machines prêtes','Contrôlées'):''}</div>`;
   const ops=`<div class="acts">${fleetItems(b).length?`<button class="btn sm" onclick="upgradeModal('${b.id}')">Surclasser</button><button class="btn sm" onclick="vehModal('${b.id}')">Véhicules</button>`:''}<button class="btn sm" onclick="guideModal('${b.id}')">Guide</button>${gearMs(b).length?`<button class="btn sm" onclick="gearModal('${b.id}')">Tailles</button>`:''}</div>`;
   if(s==='up'||s==='late'){
     main=`<div class="${s==='late'?'blocked':'readybox waitbox'}"><div class="t">${s==='late'?'CLIENT EN RETARD':'EN ATTENTE DU CLIENT'}</div><div>Prévu ${isToday(b)?"aujourd'hui":fmtLong(b.date)} à ${b.time}</div>
       <div class="acts"><button class="btn go" onclick="arrived('${b.id}');openB('${b.id}')">✓ Client arrivé</button><a class="btn" href="${waUrl(b.phone,s==='late'?relanceMsg(b):'')}" target="_blank" rel="noopener">${s==='late'?'Relancer':'WhatsApp client'}</a><button class="btn" onclick="timeModal('${b.id}')">Reporter</button><button class="btn" onclick="if(this.dataset.sure){noShow('${b.id}')}else{this.dataset.sure=1;this.textContent='Confirmer : absent'}">Absent</button></div></div>
       ${isToday(b)?`<h3>Avant le départ</h3>${checklist(blockers(b))}${ops}`:''}`;
-  }else if(s==='arrived'){const bl=blockers(b);const late=b.arrivedAt-toMin(b.time);
+  }else if(s==='arrived'){const bl=blockers(b);
     main=(bl.length?`<div class="blocked"><div class="t">DÉPART BLOQUÉ</div><div>${esc(bl[0].detail)}</div><button class="btn pri big" style="align-self:flex-start" onclick="${bl[0].fn}">${bl[0].btn}</button></div>`:`<div class="readybox"><div class="t">PRÊT À PARTIR</div><button class="btn go big" style="align-self:flex-start" onclick="startModal('${b.id}')">Démarrer la sortie</button></div>`)+
-    `<div class="small muted">Arrivé à ${hm(b.arrivedAt)}${late>1?' · '+late+' min de retard':' · à l\'heure'}</div>${checklist(bl)}${ops}`;
+    `<div class="small muted">Arrivé à ${hm(b.arrivedAt)}${lateSafe(b)}</div>${checklist(bl)}${ops}`;
   }else if(b.status==='riding'){const d=b.endMin-now();
     main=`<div class="${d<0?'blocked':'readybox ridebox'}"><div class="t">${d<0?'RETOUR EN RETARD +'+(-d)+' MIN':'EN SORTIE · RETOUR DANS '+d+' MIN'}</div><div>Départ ${hm(b.startMin)} · retour prévu ${hm(b.endMin)} · guide ${esc(b.guide)}</div><div class="acts"><button class="btn pri big" onclick="endModal('${b.id}')">Fin de sortie</button><button class="btn" onclick="incidentModal('${b.id}')">${ic('flag')}Incident</button></div></div>`}
   else if(b.status==='done'){const a=b.after;main=a?`<div class="card flat"><h3>Après le tour <button class="btn sm" onclick="afterModal('${b.id}')">Modifier</button></h3><div class="acts"><span class="pill p-${a.mood==='content'?'ok':a.mood==='moyen'?'warn':'crit'}">${{content:'Satisfait',moyen:'Moyen',mecontent:'Mécontent'}[a.mood]}</span><span class="pill p-${a.accident==='oui'?'crit':'ok'}">${a.accident==='oui'?'Accident':'Sans accident'}</span><span class="pill p-${['faite','lien'].includes(a.review)?'ok':a.review==='relancer'?'info':'grey'}">${{faite:'Review faite',relancer:'Review à relancer',pas:'Review pas demandée',lien:'Lien avis envoyé'}[a.review]}</span></div>${a.note?`<p style="margin:8px 0 0">${esc(a.note)}</p>`:''}${b.feedback?`<div class="small" style="margin-top:8px"><b>Suivi WhatsApp :</b> question envoyée ${isoHM(b.feedback.askedAt)}${b.feedback.answer?` · réponse : « ${esc(b.feedback.answer)} » (${{positive:'positive',neutral:'mitigée',negative:'négative'}[b.feedback.sentiment]||''})`:' · pas encore de réponse'}${b.feedback.reviewSentAt?' · lien avis envoyé':''}</div>`:''}${b.feedback?.needsFollowUp&&!b.feedback.handled?`<button class="btn sm pri" style="margin-top:8px;align-self:flex-start" onclick="fbDone('${b.id}')">Client rappelé : marquer comme traité</button>`:''}${a.review==='relancer'?`<a class="btn ol sm" style="margin-top:8px;align-self:flex-start" href="${waUrl(b.phone,reviewMsg(b))}" target="_blank" rel="noopener">Demander la review sur WhatsApp</a>`:''}</div>`:`<button class="btn pri" onclick="afterModal('${b.id}')">Ajouter la remarque après le tour</button>`}
@@ -780,7 +792,7 @@ function payModal(id,preset){
 function confirmPay(id){
   const amt=+$('#pamt').value;if(!(amt>0)){toast('Indique un montant supérieur à 0');return}
   const b=bk(id);if(S._pm.mode==='agent'&&!b.agentId){toast('Ce booking n\'a pas d\'agent');return}
-  b.pays.push({mode:S._pm.mode,amount:amt,at:hm(now())});logB(b,'Paiement '+PAYSHORT[S._pm.mode]+' '+aed(amt));
+  b.pays.push({mode:S._pm.mode,amount:amt,at:hm(now()),d:TODAY});logB(b,'Paiement '+PAYSHORT[S._pm.mode]+' '+aed(amt));
   closeModal();render();toast('Paiement enregistré'+(isToday(b)&&b.status==='up'?' · départ suggéré '+hm(Math.max(now()+10,toMin(b.time))):''));openB(id);
 }
 function contractModal(id){
@@ -842,7 +854,9 @@ function guideModal(id){
 function setGuide(id,n){const b=bk(id);b.guide=n;logB(b,'Guide : '+n);closeModal();render();toast(n+' assigné');openB(id)}
 function startModal(id){const b=bk(id);if(blockers(b).length){openB(id);return}
   modal(mh('Démarrer la sortie ?')+`<div class="sb"><div class="line"><span class="muted">Client</span><b>${esc(b.client)}</b></div><div class="line"><span class="muted">Activité</span><b>${svcLabel(b)}</b></div><div class="line"><span class="muted">Véhicules</span><b>${b.vehicles.join(' / ')||'4×4 safari'}</b></div><div class="line"><span class="muted">Guide</span><b>${esc(b.guide)}</b></div></div><div class="sf"><button class="btn ghost" onclick="closeModal()">Plus tard</button><button class="btn go big" onclick="doStart('${id}')">Démarrer maintenant</button></div>`)}
-function doStart(id){const b=bk(id),n=now();b.status='riding';b.startMin=n;b.endMin=n+durOf(b);b.vehicles.forEach(v=>veh(v).status='riding');logB(b,'Sortie démarrée');
+function doStart(id){const b=bk(id),n=now();
+  if(ownerFree()&&(!b.contract||!b.briefing))logB(b,'Départ autorisé par la Direction sans '+[!b.contract?'contrat signé':'',!b.briefing?'briefing validé':''].filter(Boolean).join(' ni '));
+  b.status='riding';b.startMin=n;b.endMin=n+durOf(b);b.vehicles.forEach(v=>veh(v).status='riding');logB(b,'Sortie démarrée');
   modal(mh('Sortie démarrée')+`<div class="sb" style="text-align:center"><div style="font-family:var(--display);font-size:58px;line-height:1">${hm(n)}</div><div class="muted">Retour prévu</div><div style="font-family:var(--display);font-size:34px">${hm(b.endMin)}</div></div><div class="sf"><button class="btn pri" onclick="closeModal()">OK</button></div>`);render()}
 function endModal(id){const b=bk(id),n=now(),d=n-b.startMin;
   modal(mh('Fin de sortie',`${esc(b.client)} · ${b.num}`)+`<div class="sb"><div class="g g2"><div class="stat"><span>Retour réel</span><b>${hm(n)}</b></div><div class="stat ${n>b.endMin?'warn':''}"><span>Durée</span><b>${Math.floor(d/60)}h${String(d%60).padStart(2,'0')}</b></div></div>
@@ -888,7 +902,7 @@ function timeModal(id){const b=bk(id);
   modal(mh('Reporter le booking',`${b.num} · actuellement ${fmtD(b.date)} ${b.time}`)+`<div class="sb"><div class="g g2"><label class="fld"><span>Nouvelle date</span><input type="date" id="nd" value="${b.date<TODAY?TODAY:b.date}"></label><label class="fld"><span>Nouvelle heure</span><input type="time" id="nt" value="${b.time}" step="300"></label></div><label class="fld"><span>Raison</span><input id="nw" placeholder="Ex. client bloqué dans les embouteillages"></label></div><div class="sf"><button class="btn ghost" onclick="openB('${id}')">Retour</button><button class="btn pri" onclick="saveTime('${id}')">Confirmer le report</button></div>`)}
 function saveTime(id){const b=bk(id),d=$('#nd').value||b.date,t=$('#nt').value||b.time;const old=fmtD(b.date)+' '+b.time;
   const clash=b.vehicles.filter(vid=>S.bookings.some(o=>o.id!==id&&o.date===d&&['up','riding'].includes(o.status)&&o.vehicles.includes(vid)&&bStart(o)<toMin(t)+durOf(b)&&bEnd(o)+10>toMin(t)));
-  b.vehicles=d===b.date?b.vehicles.filter(v=>!clash.includes(v)):[];b.date=d;b.time=t;b.status='up';b.arrivedAt=null;b.alerted={};logB(b,'Reporté : '+old+' → '+fmtD(d)+' '+t,$('#nw').value);calSync(id);S.bkDay=d;closeModal();render();toast('Booking reporté · pense à mettre à jour l\'agenda');openB(id)}
+  b.vehicles=d===b.date?b.vehicles.filter(v=>!clash.includes(v)):[];b.date=d;b.time=t;b.status='up';b.arrivedAt=null;b.arrivedDate=null;b.alerted={};logB(b,'Reporté : '+old+' → '+fmtD(d)+' '+t,$('#nw').value);calSync(id);S.bkDay=d;closeModal();render();toast('Booking reporté · pense à mettre à jour l\'agenda');openB(id)}
 function upgradeModal(id){
   const b=bk(id);const [m,q]=fleetItems(b).sort((a,c)=>ACT[a[0]].rank-ACT[c[0]].rank)[0];
   const ups=Object.entries(ACT).filter(([o,M])=>M.rank>ACT[m].rank&&M.seats>=ACT[m].seats&&M.fleet===ACT[m].fleet&&priceOf(o,b.dur)!=null);
@@ -896,7 +910,7 @@ function upgradeModal(id){
   ${ups.map(([o,M])=>{const free=freeCount(o,b.date,toMin(b.time),durOf(b),id)>=q;const diff=(priceOf(o,b.dur)-unitOf(b,m))*q*(b.member?1-CFG.member/100:1);return`<div class="row"><div class="grow"><b>${M.name}</b><small>${aed(priceOf(o,b.dur))} · différence +${aed(diff)}${b.member?' (remise member incluse)':''}${free?'':' · indisponible à '+b.time}</small></div><button class="btn ${free?'pri':''} sm" ${free?'':'disabled'} onclick="doUpgrade('${id}','${m}','${o}',${diff})">Choisir</button></div>`}).join('')||'<div class="empty">Déjà au niveau maximum</div>'}</div>`)}
 function doUpgrade(id,m,o,diff){const b=bk(id),q=b.items[m];delete b.items[m];delete b.unit[m];b.items[o]=(b.items[o]||0)+q;b.vehicles=b.vehicles.filter(v=>veh(v).model!==m);logB(b,'Surclassement '+ACT[m].short+' → '+ACT[o].short);render();toast('Surclassement : +'+aed(diff));payModal(id,diff)}
 function cancelModal(id){modal(mh('Annuler le booking ?',id)+`<div class="sb"><p style="margin:0">Le booking sera annulé et les véhicules libérés. Les paiements reçus restent à rembourser séparément.</p><label class="fld"><span>Motif</span><select id="cr"><option>Demande client</option><option>Météo</option><option>Problème opérationnel</option></select></label></div><div class="sf"><button class="btn" onclick="openB('${id}')">Garder</button><button class="btn" style="color:var(--crit);border-color:var(--crit)" onclick="const b=bk('${id}');b.status='cancelled';b.vehicles=[];logB(b,'Annulé : '+$('#cr').value);closeModal();render();toast('Booking annulé');calSync('${id}')">Confirmer l'annulation</button></div>`)}
-function refundModal(id){const b=bk(id),p=calc(b).paid;modal(mh('Remboursement',id)+`<div class="sb"><div class="line"><span>Payé</span><b>${aed(p)}</b></div><label class="fld"><span>Montant à rembourser</span><input id="rf" type="number" value="${p}"></label></div><div class="sf"><button class="btn" onclick="openB('${id}')">Retour</button><button class="btn" style="color:var(--crit);border-color:var(--crit)" onclick="const a=Math.min(+$('#rf').value||0,${p});if(a>0){const b=bk('${id}');b.pays.push({mode:'cash',amount:-a,at:hm(now())});logB(b,'Remboursé '+aed(a));toast('Remboursé '+aed(a))}closeModal();render();openB('${id}')">Confirmer</button></div>`)}
+function refundModal(id){const b=bk(id),p=calc(b).paid;modal(mh('Remboursement',id)+`<div class="sb"><div class="line"><span>Payé</span><b>${aed(p)}</b></div><label class="fld"><span>Montant à rembourser</span><input id="rf" type="number" value="${p}"></label></div><div class="sf"><button class="btn" onclick="openB('${id}')">Retour</button><button class="btn" style="color:var(--crit);border-color:var(--crit)" onclick="const a=Math.min(+$('#rf').value||0,${p});if(a>0){const b=bk('${id}');b.pays.push({mode:'cash',amount:-a,at:hm(now()),d:TODAY});logB(b,'Remboursé '+aed(a));toast('Remboursé '+aed(a))}closeModal();render();openB('${id}')">Confirmer</button></div>`)}
 function machineModal(id){const v=veh(id),l=svcLeft(v),rb=ridingBy(v),rs=reservedBy(v);
   modal(mh(v.id,ACT[v.model].name)+`<div class="sb"><span class="pill p-${vStatusCls(v)}" style="align-self:flex-start">${vStatusTxt(v)}${rb?' · retour '+hm(rb.endMin):''}${rs&&v.status==='available'?' · réservé '+rs.time:''}</span>
   <div class="g g2"><div class="stat"><span>Heures moteur</span><b>${v.hours.toFixed(1)}</b></div><div class="stat"><span>Sorties</span><b>${v.rides}</b></div><div class="stat"><span>Revenu</span><b>${aed(v.rev)}</b></div><div class="stat"><span>Rev./heure</span><b>${aed(v.rev/v.hours)}</b></div><div class="stat warn"><span>Maintenance</span><b>${aed(v.maint)}</b></div><div class="stat crit"><span>Dommages</span><b>${aed(v.dmg)}</b></div></div>
@@ -955,18 +969,18 @@ const SAF='SAFARI';
 const ceil5=m=>Math.ceil(m/5)*5;
 function newLine(){return{m:'',qty:1,unit:'',custom:false}}
 function newBooking(phone){const c=phone?client(phone):null;const d=S.bkDay>=TODAY?S.bkDay:TODAY;
-  S.F={date:d,time:d===TODAY?hm(ceil5(now()+10)):'16:00',dur:60,phone:c?.phone||'',client:c?.name||'',member:!!c?.member,lines:[newLine()],options:[],demands:[],pays:[],agentId:'',channel:'WhatsApp',notes:'',gear:{},ext:{},why:'',saved:false,notify:true};
+  S.F={date:d,time:d===TODAY?hm(ceil5(now()+10)):'16:00',dur:60,phone:c?.phone||'',client:c?.name||'',member:!!c?.member,lines:[newLine()],options:[],demands:[],pays:[],agentId:'',channel:'WhatsApp',notes:'',gear:{},ext:{},why:'',saved:false,notify:true,overAction:'',overMode:'cash'};
   go('new')}
 function editBooking(id){const b=bk(id);
   const lines=fleetItems(b).map(([m,q])=>({m,qty:q,unit:unitOf(b,m),custom:b.unit[m]!=null&&b.unit[m]!==priceOf(m,b.dur)}));
   if(isSafari(b))lines.push({m:SAF,items:Object.fromEntries(Object.keys(SAFARI).map(k=>[k,{qty:b.safari[k]||0,unit:sPrice(b,k)}]))});
-  S.F={id,date:b.date,time:b.time,dur:b.dur,phone:b.phone,client:b.client,member:b.member,lines:lines.length?lines:[newLine()],options:b.options.map(k=>({k,price:oPrice(b,k)})),demands:b.demands.map(d=>({...d})),pays:b.pays.map(p=>({...p})),agentId:b.agentId,channel:b.channel,notes:b.notes,gear:JSON.parse(JSON.stringify(b.gear||{})),ext:{...b.ext},why:'',saved:false,draft:b.status==='draft',notify:b.status==='draft'};
+  S.F={id,date:b.date,time:b.time,dur:b.dur,phone:b.phone,client:b.client,member:b.member,lines:lines.length?lines:[newLine()],options:b.options.map(k=>({k,price:oPrice(b,k)})),demands:b.demands.map(d=>({...d})),pays:b.pays.map(p=>({...p})),agentId:b.agentId,channel:b.channel,notes:b.notes,gear:JSON.parse(JSON.stringify(b.gear||{})),ext:{...b.ext},why:'',saved:false,draft:b.status==='draft',notify:b.status==='draft',overAction:'',overMode:'cash',avoir0:r2((b.avoirs||[]).reduce((s,a)=>s+a.amount,0))};
   go('new')}
 /* Brouillon -> objet booking (pour calculer en direct) */
 function fBooking(F){const items={},unit={},safari={},sunit={},oprice={};
   F.lines.forEach(l=>{if(l.m===SAF){Object.entries(l.items).forEach(([k,x])=>{if(+x.qty>0){safari[k]=+x.qty;sunit[k]=+x.unit||0}})}else if(l.m){items[l.m]=(items[l.m]||0)+(+l.qty||1);unit[l.m]=+l.unit||0}});
   F.options.forEach(o=>oprice[o.k]=+o.price||0);
-  return mkB({id:F.id||'tmp',num:F.id?bk(F.id).num:'—',date:F.date,time:F.time,dur:F.dur,phone:F.phone,client:F.client,member:F.member,items,unit,safari,sunit,options:F.options.map(o=>o.k),oprice,demands:F.demands.filter(d=>d.tag),pays:F.pays.filter(p=>+p.amount).map(p=>({mode:p.mode,amount:+p.amount,at:p.at||hm(now())})),agentId:F.agentId,channel:F.channel,notes:F.notes,gear:F.gear,ext:F.ext,history:[{t:'',x:''}]});}
+  return mkB({id:F.id||'tmp',num:F.id?bk(F.id).num:'—',date:F.date,time:F.time,dur:F.dur,phone:F.phone,client:F.client,member:F.member,items,unit,safari,sunit,options:F.options.map(o=>o.k),oprice,demands:F.demands.filter(d=>d.tag),pays:F.pays.filter(p=>+p.amount).map(p=>({mode:p.mode,amount:+p.amount,at:p.at||hm(now()),...(p.d?{d:p.d}:p.at?{}:{d:TODAY})})),agentId:F.agentId,channel:F.channel,notes:F.notes,gear:F.gear,ext:F.ext,history:[{t:'',x:''}]});}
 const fItems=F=>Object.fromEntries(F.lines.filter(l=>l.m&&l.m!==SAF).map(l=>[l.m,+l.qty||1]));
 function fSet(path,val,hard){const ks=path.split('.');let o=S.F;ks.slice(0,-1).forEach(k=>o=o[k]);o[ks[ks.length-1]]=val;if(hard)fHard();else fSoft()}
 function fHard(){const y=window.scrollY;render();window.scrollTo(0,y)}
@@ -991,6 +1005,13 @@ function fApply(i){const F=S.F,o=F._opts[i];if(o.wait)F.time=hm(o.time);if(Objec
   if(o.kind==='model'){const old=F.lines.filter(l=>l.m===SAF||!l.m);F.lines=[...Object.entries(o.items).map(([m,q])=>({m,qty:q,unit:priceOf(m,F.dur),custom:false})),...old]}
   F.saved=true;toast('Solution appliquée');fHard()}
 function fLost(){const v=calc(fBooking(S.F)).total;S.lost+=v;S.F=null;toast('Revenu perdu enregistré : '+aed(v));go('booking')}
+/* Trop-perçu : quand les paiements dépassent le nouveau total, on ne les efface jamais — on rembourse ou on crée un avoir explicite */
+function fPlaceHtml(c){const F=S.F,over=r2(c.paid-c.total-(F.avoir0||0));
+  if(!(over>0.01))return (F.avoir0>0.01?`<div class="note">Avoir client existant : ${aed(F.avoir0)}</div>`:'')+(c.rest>0?`<div class="note">Reste à payer sur place : ${aed(c.rest)}</div>`:c.total>0?'<div class="note ok">Entièrement payé</div>':'');
+  return `<div class="note bad"><b>Trop-perçu : ${aed(over)}</b> · le client a payé ${aed(c.paid)} pour un total de ${aed(c.total)}. Les paiements reçus sont conservés : choisis quoi faire du surplus.</div>
+  <div class="seg">${[['refund','Rembourser '+aed(over)],['avoir','Créer un avoir de '+aed(over)]].map(([k,l])=>`<button class="${F.overAction===k?'on':''}" onclick="S.F.overAction='${k}';fHard()">${l}</button>`).join('')}</div>
+  ${F.overAction==='refund'?`<div class="fld"><span>Moyen du remboursement</span><div class="seg">${[['cash','Espèces'],['card','Carte'],['lien','Lien'],['agent','Via l’agent']].map(([k,l])=>`<button class="${(F.overMode||'cash')===k?'on':''}" onclick="S.F.overMode='${k}';fHard()">${l}</button>`).join('')}</div></div>`:
+   F.overAction==='avoir'?`<div class="note">Un avoir de ${aed(over)} sera enregistré sur le booking (visible dans le prix et l'historique), à déduire d'une prochaine visite.</div>`:''}`}
 /* zones mises à jour sans redessiner (la saisie garde le focus) */
 function fSoft(){const F=S.F;if(!F)return;const b=fBooking(F),c=calc(b);
   F.lines.forEach((l,i)=>{const t=document.getElementById('lt'+i);if(!t)return;if(l.m===SAF){t.textContent=aed(Object.values(l.items).reduce((s,x)=>s+(+x.qty||0)*(+x.unit||0),0));Object.entries(l.items).forEach(([k,x])=>{const e=document.getElementById('st'+i+k);if(e)e.textContent=aed((+x.qty||0)*(+x.unit||0))})}else t.textContent=l.m?aed((+l.qty||0)*(+l.unit||0)):'—';
@@ -998,7 +1019,7 @@ function fSoft(){const F=S.F;if(!F)return;const b=fBooking(F),c=calc(b);
   const fc=document.getElementById('fclient');if(fc)fc.innerHTML=fClientHint();
   const av=document.getElementById('favail');if(av)av.innerHTML=fAvailHtml();
   const sm=document.getElementById('fsum');if(sm)sm.innerHTML=fSumHtml(b,c);
-  const pb=document.getElementById('fplace');if(pb)pb.innerHTML=c.paid>c.total+0.01?'<div class="note bad">Les paiements dépassent le total.</div>':c.rest>0?`<div class="note">Reste à payer sur place : ${aed(c.rest)}</div>`:c.total>0?'<div class="note ok">Entièrement payé</div>':'';
+  const pb=document.getElementById('fplace');if(pb)pb.innerHTML=fPlaceHtml(c);
   F.lines.forEach((l,i)=>{const g=document.getElementById('gear'+i);if(g&&l.m&&ACT[l.m]?.gear){const items={};items[l.m]=+l.qty||1;const o={items,gear:F.gear};g.innerHTML=gearBox(o,l.m,'S.F.gear.'+l.m,'fSoft()');F.gear=o.gear}});
 }
 function fClientHint(){const F=S.F,d=digits(F.phone);if(d.length<4)return '<span class="muted small">Tape au moins 4 chiffres : le registre clients est consulté pour éviter les doublons (essaie 1188).</span>';
@@ -1070,7 +1091,7 @@ VIEWS.new=()=>{
      ${F.pays.length?'<div class="fr fh"><span class="c12">Mode</span><span>Montant</span><span></span><span></span></div>':''}
      ${F.pays.map((p,i)=>`<div class="fr"><select class="c12" onchange="S.F.pays[${i}].mode=this.value;fSoft()" aria-label="Mode">${Object.entries(PAYMODES).filter(([k])=>k!=='agent'||F.agentId||p.mode==='agent').map(([k,v])=>`<option value="${k}" ${p.mode===k?'selected':''}>${v}</option>`).join('')}</select><input type="number" inputmode="decimal" value="${p.amount||''}" placeholder="0" oninput="S.F.pays[${i}].amount=+this.value||0;fSoft()" aria-label="Montant"><span></span>${del('pay',i)}</div>`).join('')}
      <button class="btn sm" style="align-self:flex-start" onclick="fAdd('pay')">+ Ajouter un paiement</button>
-     <div id="fplace">${c.paid>c.total+0.01?'<div class="note bad">Les paiements dépassent le total.</div>':c.rest>0?`<div class="note">Reste à payer sur place : ${aed(c.rest)}</div>`:c.total>0?'<div class="note ok">Entièrement payé</div>':''}</div></div>
+     <div id="fplace">${fPlaceHtml(c)}</div></div>
    ${F.id&&!F.draft?`<label class="fld"><span>Raison de la modification</span><input value="${esc(F.why)}" placeholder="Ex. le client ajoute une machine" oninput="S.F.why=this.value"></label>`:''}
   </div><div class="card fsum" id="fsum">${fSumHtml(b,c)}</div></div>`;
 };
@@ -1079,7 +1100,8 @@ function fSave(){
   if(!F.client.trim())return toast('Indique le nom du client');
   if(!fleetItems(tmp).length&&!isSafari(tmp))return toast('Choisis au moins une machine ou un safari');
   if(!(c.total>0))return toast('Indique un prix');
-  if(c.paid>c.total+0.01)return toast('Les paiements dépassent le total');
+  const over=r2(c.paid-c.total-(F.avoir0||0));
+  if(over>0.01&&!['refund','avoir'].includes(F.overAction))return toast('Trop-perçu de '+aed(over)+' : choisis Rembourser ou Créer un avoir (zone Paiement)');
   if(!F.time)return toast("Indique l'heure");
   if(digits(F.phone).length>=6&&!client(F.phone))S.clients.push({name:F.client.trim(),phone:F.phone.trim(),country:'',member:F.member,memberSince:F.member?MONTH:'',notes:''});
   const fields=['date','time','dur','phone','client','member','items','unit','safari','sunit','options','oprice','demands','pays','agentId','pct','channel','notes','gear','ext'];
@@ -1093,6 +1115,10 @@ function fSave(){
     b=mkB(Object.fromEntries(fields.filter(k=>k!=='pct').map(k=>[k,JSON.parse(JSON.stringify(tmp[k]))])));
     b.history=[{t:hm(now()),x:'Booking créé · '+svcLabel(b)+' · '+aed(calc(b).total)+' · '+(b.agentId?'agent '+S.agents[b.agentId].name:b.channel)}];
     S.bookings.push(b);if(F.saved)S.saved+=calc(b).total;
+  }
+  if(over>0.01){
+    if(F.overAction==='refund'){b.pays.push({mode:F.overMode||'cash',amount:-over,at:hm(now()),d:TODAY});logB(b,'Trop-perçu remboursé : '+aed(over)+' ('+(PAYSHORT[F.overMode||'cash']||'')+')',F.why)}
+    else{b.avoirs=[...(b.avoirs||[]),{amount:over,at:hm(now()),d:TODAY,why:F.why||''}];logB(b,'Avoir client créé : '+aed(over)+' (trop-perçu conservé, à déduire d\'une prochaine visite)',F.why)}
   }
   fleetItems(b).forEach(([m,q])=>{let need=q-(b.ext[m]||0)-assignedOf(b,m);S.vehicles.filter(v=>v.model===m&&v.status==='available'&&!b.vehicles.includes(v.id)).forEach(v=>{if(need<=0)return;const clash=S.bookings.some(x=>x.id!==b.id&&x.date===b.date&&['up','riding'].includes(x.status)&&x.vehicles.includes(v.id)&&bStart(x)<toMin(b.time)+durOf(b)&&bEnd(x)+10>toMin(b.time));if(!clash){b.vehicles.push(v.id);need--}})});
   const wasEdit=!!F.id&&!F.draft,wasDraft=!!F.draft,notify=F.notify;S.F=null;S.bkDay=b.date;S.bkF='all';S.bkQ='';go('booking');doneModal(b.id,wasEdit,wasDraft);if(wasEdit)calSync(b.id);else confirmRemote(b.id,notify);
