@@ -35,6 +35,19 @@ button{font:inherit;cursor:pointer}
   <button class="btn" id="go" disabled>Chargement de Facebook…</button>
   <div id="status"></div>
   <div id="log"></div>
+  <hr style="border:0;border-top:1px solid var(--line);margin:22px 0">
+  <h1 style="font-size:18px">Bascule 100 % API (sans QR)</h1>
+  <p><b>Attention :</b> cette voie connecte le numéro à la plateforme <b>en déconnectant l'application WhatsApp Business du téléphone</b> (les discussions n'y seront plus accessibles). À n'utiliser que si c'est la décision prise.</p>
+  <ol>
+    <li>Clique « Envoyer le code SMS » : un SMS (pas un WhatsApp) arrive sur le téléphone qui porte le +971 56 333 1185.</li>
+    <li>Saisis le code reçu puis « Valider et connecter ».</li>
+  </ol>
+  <button class="btn" id="smsBtn" style="background:#555">1 · Envoyer le code SMS</button>
+  <div style="display:flex;gap:10px;margin-top:10px">
+    <input id="smsCode" inputmode="numeric" placeholder="Code à 6 chiffres" style="flex:1;font:inherit;padding:12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit">
+    <button class="btn" id="verifyBtn" style="width:auto;margin-top:0">2 · Valider et connecter</button>
+  </div>
+  <div id="status2"></div>
 </div>
 <script>
 const APP_ID='1683131176536441', CONFIG_ID='40322333470746312';
@@ -75,6 +88,19 @@ function launch(){
     extras:{setup:{},featureType:'whatsapp_business_app_onboarding',sessionInfoVersion:'3'}
   });
 }
+const status2=(t,cls)=>{document.querySelector('#status2').innerHTML='<div class="note '+(cls||'')+'">'+t+'</div>'};
+const api=async(payload)=>{const r=await fetch('/api/wa-connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});return r.json()};
+document.addEventListener('click',async(e)=>{
+  if(e.target.id==='smsBtn'){e.target.disabled=true;status2('Envoi du code…');
+    try{const j=await api({action:'code'});status2(j.ok?'Code envoyé par SMS sur le téléphone. Saisis-le ci-dessous.':'Erreur : '+(j.error||''),j.ok?'ok':'bad')}catch(x){status2('Erreur : '+x.message,'bad')}
+    e.target.disabled=false}
+  if(e.target.id==='verifyBtn'){const code=document.querySelector('#smsCode').value.trim();
+    if(!/^\d{6}$/.test(code))return status2('Saisis le code à 6 chiffres reçu par SMS.','bad');
+    e.target.disabled=true;status2('Validation et connexion…');
+    try{const j=await api({action:'verify',code});
+      status2(j.ok?'✅ Numéro connecté ('+(j.status||'CONNECTED')+'). L’agent reçoit maintenant les messages — envoie un WhatsApp de test.':'Erreur : '+(j.error||JSON.stringify(j)),j.ok?'ok':'bad')}catch(x){status2('Erreur : '+x.message,'bad')}
+    e.target.disabled=false}
+});
 window.fbAsyncInit=function(){
   FB.init({appId:APP_ID,autoLogAppEvents:true,xfbml:true,version:'v23.0'});
   $('#go').textContent='Lancer la connexion';$('#go').disabled=false;$('#go').onclick=launch;

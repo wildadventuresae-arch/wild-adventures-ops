@@ -18,6 +18,21 @@ export default async function handler(req, res) {
     const H = { Authorization: 'Bearer ' + process.env.WA_TOKEN, 'Content-Type': 'application/json' };
     const st = async () => (await fetch(`https://graph.facebook.com/${v}/${phoneId}?fields=status,platform_type,code_verification_status`, { headers: H })).json();
 
+    // Bascule 100 % API : 1) action "code" → SMS de vérification sur le numéro ; 2) action "verify" {code} → validation puis enregistrement.
+    if (body.action === 'code') {
+      const r = await fetch(`https://graph.facebook.com/${v}/${phoneId}/request_code`, { method: 'POST', headers: H, body: JSON.stringify({ code_method: 'SMS', language: 'en' }) });
+      const j = await r.json();
+      return send(res, 200, j.success ? { ok: true, action: 'code envoyé par SMS au numéro' } : { ok: false, error: j.error?.message || JSON.stringify(j) });
+    }
+    if (body.action === 'verify') {
+      const code = String(body.code || '').replace(/\D/g, '');
+      if (code.length < 6) return send(res, 400, { ok: false, error: 'code à 6 chiffres attendu' });
+      const r = await fetch(`https://graph.facebook.com/${v}/${phoneId}/verify_code`, { method: 'POST', headers: H, body: JSON.stringify({ code }) });
+      const j = await r.json();
+      if (!j.success) return send(res, 200, { ok: false, error: j.error?.message || JSON.stringify(j) });
+      /* vérifié : on enchaîne sur l'enregistrement ci-dessous */
+    }
+
     let p = await st();
     if (p.status === 'CONNECTED') return send(res, 200, { ok: true, status: p.status, platform: p.platform_type, action: 'déjà connecté' });
 
