@@ -45,6 +45,8 @@ export default async function handler(req, res) {
         ? { ok: !!wa.active, url: wa.callback_url, fields: (wa.fields || []).map((f) => f.name || f), active: wa.active }
         : { ok: false, error: 'aucun webhook whatsapp_business_account configuré sur l’app' };
     } catch (e) { out.callback = { ok: false, error: e.message }; }
+    // Dernier événement reçu par le webhook (preuve que Meta livre, ou pas).
+    try { const last = await db.getSecret('wa_last_event'); out.dernierEvenement = last ? JSON.parse(last) : 'aucun événement reçu depuis la mise en place de la trace'; } catch (e) { out.dernierEvenement = { error: e.message }; }
     return send(res, 200, out);
   } catch (e) { return fail(res, e); }
 }

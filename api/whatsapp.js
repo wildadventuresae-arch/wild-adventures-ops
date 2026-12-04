@@ -13,10 +13,12 @@ export default async function handler(req, res) {
   }
   if (req.method !== 'POST') return send(res, 405, { error: 'méthode' });
   const raw = await readRaw(req);
-  if (!verifySignature(raw, req.headers['x-hub-signature-256'], process.env.WA_APP_SECRET)) return send(res, 401, { error: 'signature' });
-  let body; try { body = JSON.parse(raw); } catch { return send(res, 400, { error: 'json' }); }
-  const { messages, statuses, echoes } = parseWebhook(body);
   const d = makeDeps();
+  const trace = (x) => d.db.putSecret('wa_last_event', JSON.stringify({ at: new Date().toISOString(), ...x })).catch(() => {});
+  if (!verifySignature(raw, req.headers['x-hub-signature-256'], process.env.WA_APP_SECRET)) { await trace({ probleme: 'signature invalide (WA_APP_SECRET ?)' }); return send(res, 401, { error: 'signature' }); }
+  let body; try { body = JSON.parse(raw); } catch { await trace({ probleme: 'json invalide' }); return send(res, 400, { error: 'json' }); }
+  const { messages, statuses, echoes } = parseWebhook(body);
+  await trace({ messages: messages.length, echoes: echoes.length, statuses: statuses.length, de: messages[0]?.from || '', texte: String(messages[0]?.text || '').slice(0, 60) });
   const results = [];
   for (const m of messages) {
     try {
