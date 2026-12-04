@@ -1,7 +1,9 @@
 // Diagnostic des connexions (direction) : Google Agenda et WhatsApp, avec le message d'erreur exact.
+// Vérifie aussi que le compte WhatsApp est abonné à l'app (sinon Meta n'envoie aucun message entrant) et s'abonne au besoin.
 import { send, fail, requireStaff } from './_lib/http.js';
 import { makeDb } from './_lib/db.js';
 import { lazyCalendar } from './_lib/calendar.js';
+import { findWabaId } from './_lib/templates.js';
 
 export default async function handler(req, res) {
   try {
@@ -15,6 +17,22 @@ export default async function handler(req, res) {
       const j = await r.json();
       out.whatsapp = r.ok ? { ok: true, number: j.display_phone_number, name: j.verified_name, quality: j.quality_rating } : { ok: false, error: j.error?.message || r.status };
     } catch (e) { out.whatsapp = { ok: false, error: e.message }; }
+    // Réception des messages : l'app doit être abonnée au compte WhatsApp Business (subscribed_apps).
+    try {
+      const v = process.env.WA_API_VERSION || 'v21.0';
+      const H = { Authorization: 'Bearer ' + process.env.WA_TOKEN };
+      const waba = await findWabaId();
+      const g = await (await fetch(`https://graph.facebook.com/${v}/${waba}/subscribed_apps`, { headers: H })).json();
+      const apps = (g.data || []).map((x) => x.whatsapp_business_api_data?.id || x.id).filter(Boolean);
+      let subscribed = apps.length > 0;
+      let action = 'déjà abonnée';
+      if (!subscribed) {
+        const s = await (await fetch(`https://graph.facebook.com/${v}/${waba}/subscribed_apps`, { method: 'POST', headers: H })).json();
+        subscribed = !!s.success;
+        action = s.success ? 'abonnement effectué à l’instant' : 'échec : ' + (s.error?.message || JSON.stringify(s));
+      }
+      out.webhook = { ok: subscribed, waba, action, apps };
+    } catch (e) { out.webhook = { ok: false, error: e.message }; }
     return send(res, 200, out);
   } catch (e) { return fail(res, e); }
 }
