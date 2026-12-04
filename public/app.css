@@ -403,3 +403,8 @@ button.kpi2:hover,.kpi2.on{border-color:var(--accent)}
 .wareply{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .wamsg .copy{max-height:160px}
 @media (max-width:900px){.wabox{grid-template-columns:1fr}.wabox.sel .walist{display:none}.wabox:not(.sel) .wathread{display:none}.wab{display:inline-flex}}
+
+/* Tuiles cliquables (Dashboard / Finance / Storage) */
+button.card{text-align:left;cursor:pointer;display:block}
+button.card:hover{border-color:var(--accent)}
+button.card.kpi{width:100%}

@@ -51,7 +51,7 @@ const PAYSHORT={agent:'Agent',site:'Site',lien:'Lien',cash:'Espèces',card:'Cart
 const CHANNELS=['WhatsApp','Site web','Téléphone','Sur place','Agent / plateforme'];
 
 /* ---------- État ---------- */
-const S={role:'owner',view:'dashboard',dashTab:'owner',guideTab:'home',guideName:'Calvin',agPer:'month',agYear:TODAY.slice(0,4),bkDay:TODAY,bkF:'all',bkQ:'',bkDet:'',F:null,clTab:'all',stockTab:'parts',agMonth:MONTH,seq:40,lost:1500,saved:2600,closings:[],waConvs:[],waMsgs:[],waSel:null,
+const S={role:'owner',view:'dashboard',dashTab:'owner',guideTab:'home',guideName:'Calvin',agPer:'month',agYear:TODAY.slice(0,4),bkDay:TODAY,bkF:'all',bkQ:'',bkDet:'',F:null,finPer:{k:'today',date:TODAY,from:addDays(TODAY,-6),to:TODAY},clTab:'all',stockTab:'parts',agMonth:MONTH,seq:40,lost:1500,saved:2600,closings:[],waConvs:[],waMsgs:[],waSel:null,
   agents:{a0:{id:'a0',name:'Viator',pct:20,phone:''},a1:{id:'a1',name:'GetYourGuide',pct:25,phone:''},a2:{id:'a2',name:'Karim Tours',pct:20,phone:'+971 55 000 0000'},a3:{id:'a3',name:'Hôtel Palm Concierge',pct:15,phone:'+971 4 555 0101'},a4:{id:'a4',name:'Desert Concierge',pct:10,phone:'+971 52 333 4455'}},
   settlements:[],clients:[],bookings:[],storage:[],services:[],incidents:[],maintLog:[],
   expenses:[{amount:2400,cat:'Carburant',sup:'ADNOC',method:'card',veh:''},{amount:1850,cat:'Pièces détachées',sup:'Polaris Gulf',method:'card',veh:'R2-02'},{amount:640,cat:'Wild Coffee',sup:'Al Ain Farms',method:'cash',veh:''},{amount:300,cat:'Nettoyage',sup:'Clean Pro',method:'cash',veh:''}],
@@ -279,6 +279,36 @@ function finDay(date){
   const exp=date===TODAY?r2(S.expenses.filter(e=>e.date===date).reduce((s,e)=>s+e.amount,0)+bs.reduce((s,b)=>s+Object.values(b.ext).reduce((a,q)=>a+q,0)*CFG.ext,0)):0;
   return{n:bs.length,guests:bs.reduce((s,b)=>s+guestsOf(b),0),sales:sum('total'),act:sum('actNet'),opt:sum('opt'),disc:sum('disc'),comm:sum('agentPart'),wild:sum('wildPart'),rest:sum('rest'),by,stIn,svIn,exp,margin:r2(sum('wildPart')+stIn+svIn-exp)};
 }
+/* ---------- Période partagée Finance / Dashboard ---------- */
+function finRangeOf(){const P=S.finPer||{k:'today'};const t=TODAY;
+  const monday=d=>{const dow=(new Date(d+'T12:00:00Z').getUTCDay()+6)%7;return addDays(d,-dow)};
+  switch(P.k){
+    case 'yesterday':{const d=addDays(t,-1);return{from:d,to:d,label:'hier · '+fmtLong(d)}}
+    case 'date':{const d=P.date||t;return{from:d,to:d,label:d===t?"aujourd'hui · "+fmtLong(d):fmtLong(d)}}
+    case 'week':return{from:monday(t),to:t,label:'cette semaine (depuis lundi '+fmtD(monday(t))+')'}
+    case 'month':return{from:MONTH+'-01',to:t,label:monthLbl(MONTH)+" (jusqu'à aujourd'hui)"}
+    case 'prevmonth':{const end=addDays(MONTH+'-01',-1),pm=end.slice(0,7);return{from:pm+'-01',to:end,label:monthLbl(pm)}}
+    case 'custom':{let f=P.from||t,o=P.to||t;if(f>o)[f,o]=[o,f];return{from:f,to:o,label:'du '+fmtD(f)+' au '+fmtD(o)}}
+    default:return{from:t,to:t,label:"aujourd'hui · "+fmtLong(t)}
+  }}
+/* Agrégat sur une période : ventes par date de prestation, encaissements par date réelle de paiement (jamais de double compte).
+   Storage : on compte les paiements reçus sur la période — jamais l'abonnement mensuel répété chaque jour. */
+function finAgg(from,to){
+  const inR=d=>d>=from&&d<=to;
+  const bs=S.bookings.filter(b=>inR(b.date)&&live(b)),cs=bs.map(calc);const sum=k=>r2(cs.reduce((s,c)=>s+c[k],0));
+  const by={};Object.keys(PAYMODES).forEach(m=>by[m]=r2(cs.reduce((s,c)=>s+c.by(m),0)));
+  const enc=r2(S.bookings.filter(live).reduce((s,b)=>s+b.pays.filter(p=>inR(p.d||b.date)).reduce((a,p)=>a+p.amount,0),0));
+  const stIn=r2(S.storage.flatMap(s=>s.payments).filter(p=>inR(p.date)).reduce((s,p)=>s+p.amount,0));
+  const svIn=r2(S.services.filter(x=>x.paid&&inR(x.paidAt)).reduce((s,x)=>s+x.price,0));
+  const exp=r2(S.expenses.filter(e=>inR(e.date)).reduce((s,e)=>s+e.amount,0)+bs.reduce((s,b)=>s+Object.values(b.ext).reduce((a,q)=>a+q,0)*CFG.ext,0));
+  return{bs,n:bs.length,guests:bs.reduce((s,b)=>s+guestsOf(b),0),sales:sum('total'),act:sum('actNet'),opt:sum('opt'),disc:sum('disc'),comm:sum('agentPart'),wild:sum('wildPart'),rest:sum('rest'),by,enc,stIn,svIn,exp,margin:r2(sum('wildPart')+stIn+svIn-exp)};
+}
+function finBar(){const P=S.finPer;
+  const chip=(k,l)=>`<button class="chip ${P.k===k?'on':''}" onclick="S.finPer.k='${k}';render()">${l}</button>`;
+  return `<div class="card bkbar"><div class="chips">${chip('today',"Aujourd'hui")}${chip('yesterday','Hier')}${chip('week','Cette semaine')}${chip('month','Ce mois')}${chip('prevmonth','Mois précédent')}${chip('date','Date précise')}${chip('custom','Période personnalisée')}</div>
+   ${P.k==='date'?`<div class="datebar"><input type="date" value="${P.date||TODAY}" max="${TODAY}" onchange="S.finPer.date=this.value||TODAY;render()" aria-label="Date"></div>`:''}
+   ${P.k==='custom'?`<div class="datebar"><input type="date" value="${P.from}" onchange="S.finPer.from=this.value||TODAY;render()" aria-label="Début"><span class="muted">→</span><input type="date" value="${P.to}" onchange="S.finPer.to=this.value||TODAY;render()" aria-label="Fin"></div>`:''}</div>`}
+const finGoBookings=(from,to,f)=>{S.bkQ='';if(from===to){S.bkDay=from;S.bkF=f||'all'}else{S.bkF=f||'all'}go(from===to?'booking':'finance')};
 function liveCounts(){const n=now(),up=todayB().filter(b=>b.status==='up');
   return{waiting:up.filter(b=>!b.arrivedAt&&toMin(b.time)-n<=60).length,ready:up.filter(b=>b.arrivedAt&&!blockers(b).length).length,riding:todayB().filter(b=>b.status==='riding').length,returns:todayB().filter(b=>b.status==='riding'&&b.endMin-n<=30).length}}
 function clientStats(c){const bs=S.bookings.filter(b=>digits(b.phone)===digits(c.phone)).sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
@@ -329,23 +359,27 @@ function chartBars(vals,labels,h=170,fmt=v=>v,hl=-1){
 }
 const alertRows=(al,n)=>al.filter(a=>a.lvl!=='info').slice(0,n).map(a=>`<div class="row"><div class="sev ${a.lvl}"></div><div class="grow"><b>${esc(a.t)}</b><small>${esc(a.s)}</small></div>${a.btn?`<button class="btn sm ${a.lvl==='crit'?'pri':''}" onclick="${a.fn}">${a.btn}</button>`:''}</div>`).join('')||'<div class="empty">Aucune action requise</div>';
 VIEWS.dashboard=()=>{
-  const own=S.role==='owner',tab=own?S.dashTab:'ops',R_=ROLES[S.role],F=finDay(TODAY),L=liveCounts(),al=alerts();
-  const head=`<div class="ph"><div><h1>Bonjour ${R_.name}</h1><p>${fmtLong(TODAY)} · <span data-clock>${hm(now())}</span> · base Al Badayer</p></div>${own?`<div class="tabs"><button class="${tab==='owner'?'on':''}" onclick="S.dashTab='owner';render()">Direction</button><button class="${tab==='ops'?'on':''}" onclick="S.dashTab='ops';render()">Opérationnel</button></div>`:''}</div>`;
+  const own=S.role==='owner',tab=own?S.dashTab:'ops',R_=ROLES[S.role],L=liveCounts(),al=alerts();
+  const R=finRangeOf(),F=finAgg(R.from,R.to),oneDay=R.from===R.to;
+  const head=`<div class="ph"><div><h1>Bonjour ${R_.name}</h1><p>${fmtLong(TODAY)} · <span data-clock>${hm(now())}</span> · base Al Badayer</p></div>${own?`<div class="tabs"><button class="${tab==='owner'?'on':''}" onclick="S.dashTab='owner';render()">Direction</button><button class="${tab==='ops'?'on':''}" onclick="S.dashTab='ops';render()">Opérationnel</button></div>`:''}</div>`+(['owner','manager'].includes(S.role)?finBar():'');
   const st={p:S.staff.filter(s=>['present','late'].includes(s.status)).length,l:S.staff.filter(s=>s.status==='late').length,b:S.staff.filter(s=>s.status==='break').length,o:S.staff.filter(s=>s.status==='off').length};
   if(tab==='owner'){
-    const days=[...Array(14)].map((_,i)=>addDays(TODAY,i-13)),dv=days.map(d=>finDay(d).sales);
+    let days,chartTitle;
+    if(oneDay){days=[...Array(14)].map((_,i)=>addDays(R.to,i-13));chartTitle='Ventes des 14 derniers jours'}
+    else{const n=Math.min(92,Math.round((Date.parse(R.to)-Date.parse(R.from))/864e5)+1);days=[...Array(n)].map((_,i)=>addDays(R.from,i));chartTitle='Ventes · '+R.label}
+    const dv=days.map(d=>finAgg(d,d).sales);
     const mrr=S.storage.filter(s=>s.active).reduce((a,s)=>a+stMonthly(s),0);
     const ag=Object.values(S.agents).map(a=>agentMonth(a,MONTH));const owe=sumRows(ag,'restWild'),weOwe=sumRows(ag,'restAgent');
     const members=S.clients.filter(c=>c.member).length;
     const fleet={av:S.vehicles.filter(v=>v.status==='available'&&!reservedBy(v)).length,rid:S.vehicles.filter(v=>v.status==='riding').length,mt:S.vehicles.filter(v=>['maintenance','repair'].includes(v.status)).length};
     return head+`
     <div class="g g4">
-      <div class="card kpi hero span2"><div class="palm" data-palm="6"></div><div class="lb">Ventes du jour</div><div class="v">${aed(F.sales)}</div><div class="d">${F.n} bookings · ${F.guests} clients · reste à encaisser ${aed(F.rest)}</div></div>
-      <div class="card kpi"><div class="lb">Part Wild</div><div class="v t-ol">${aed(F.wild)}</div><div class="d">après ${aed(F.comm)} de commissions</div></div>
-      <div class="card kpi"><div class="lb">Storage / mois</div><div class="v">${aed(mrr)}</div><div class="d">${S.storage.filter(s=>s.active).length} machines · ${members} Wild members</div></div>
+      <button class="card kpi hero span2" style="text-align:left;cursor:pointer" onclick="finGoBookings('${R.from}','${R.to}')"><div class="palm" data-palm="6"></div><div class="lb">Ventes · ${R.label}</div><div class="v">${aed(F.sales)}</div><div class="d">${F.n} bookings · ${F.guests} clients · reste à encaisser ${aed(F.rest)}</div></button>
+      <button class="card kpi" style="cursor:pointer" onclick="go('finance')"><div class="lb">Part Wild</div><div class="v t-ol">${aed(F.wild)}</div><div class="d">après ${aed(F.comm)} de commissions</div></button>
+      <div class="card kpi"><div class="lb">Storage / mois · ${monthLbl(MONTH)}</div><div class="v">${aed(mrr)}</div><div class="d">abonnements en cours (indicateur mensuel, pas journalier) · ${S.storage.filter(s=>s.active).length} machines · ${members} Wild members</div></div>
     </div>
     <div class="g g3">
-      <div class="card span2"><h3>Ventes des 14 derniers jours <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">activités + options</span></h3>${chartBars(dv,days.map(d=>d.slice(8)),170,aed)}</div>
+      <div class="card span2"><h3>${chartTitle} <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">activités + options</span></h3>${chartBars(dv,days.map(d=>d.slice(8)),170,aed)}</div>
       <div class="g">
         <div class="card"><h3>Agents ce mois <button class="btn ghost sm" onclick="go('agents')">Détail</button></h3><div class="g g2"><div class="stat or sm"><b>${aed(owe)}</b><span>Agents → Wild</span></div><div class="stat info sm"><b>${aed(weOwe)}</b><span>Wild → agents</span></div></div></div>
         <div class="card"><h3>Revenu sauvé / perdu</h3><div class="g g2"><div class="stat ok sm"><b>${aed(S.saved)}</b><span>Sauvé</span></div><div class="stat crit sm"><b>${aed(S.lost)}</b><span>Perdu</span></div></div><p class="small muted" style="margin:8px 0 0">Sauvé grâce aux alternatives proposées, perdu quand le client refuse.</p></div>
@@ -360,6 +394,12 @@ VIEWS.dashboard=()=>{
   const due=S.vehicles.filter(v=>svcLeft(v)<5).length,brk=S.vehicles.filter(v=>v.status==='repair').length,cl=S.vehicles.filter(v=>v.status==='cleaning').length;
   const short=todayB().filter(b=>b.status==='up'&&blockers(b).some(x=>x.k==='veh')).length;
   return head+`
+  ${['owner','manager'].includes(S.role)?`<div class="g g4">
+    <button class="card kpi" style="cursor:pointer" onclick="finGoBookings('${R.from}','${R.to}')"><div class="lb">Bookings · ${R.label}</div><div class="v">${F.n}</div><div class="d">${F.guests} clients</div></button>
+    <button class="card kpi" style="cursor:pointer" onclick="finGoBookings('${R.from}','${R.to}')"><div class="lb">Ventes</div><div class="v">${aed(F.sales)}</div><div class="d">commissions ${aed(F.comm)}</div></button>
+    <button class="card kpi" style="cursor:pointer" onclick="go('finance')"><div class="lb">Part Wild</div><div class="v t-ol">${aed(F.wild)}</div><div class="d">voir Finance</div></button>
+    <button class="card kpi" style="cursor:pointer" onclick="finGoBookings('${R.from}','${R.to}','due')"><div class="lb">Reste à encaisser</div><div class="v ${F.rest?'t-crit':''}">${aed(F.rest)}</div><div class="d">sur la période</div></button>
+  </div>`:''}
   <div class="card"><h3>En direct <button class="btn pri sm" onclick="go('booking')">Ouvrir Booking</button></h3><div class="strip">
     <button class="stat warn" onclick="S.bkDay=TODAY;S.bkF='up';go('booking')"><b>${L.waiting}</b><span>Clients attendus &lt; 1 h</span></button><button class="stat ok" onclick="S.bkDay=TODAY;S.bkF='arrived';go('booking')"><b>${L.ready}</b><span>Prêts à partir</span></button>
     <button class="stat info" onclick="S.bkDay=TODAY;S.bkF='riding';go('booking')"><b>${L.riding}</b><span>En sortie</span></button><button class="stat" onclick="go('booking')"><b>${L.returns}</b><span>Retours &lt; 30 min</span></button></div></div>
@@ -735,20 +775,32 @@ VIEWS.staff=()=>{
   </tbody></table></div></div>`;
 };
 VIEWS.finance=()=>{
-  const F=finDay(TODAY),cc=closingToday(),can=['owner','manager'].includes(S.role);
+  const R=finRangeOf(),F=finAgg(R.from,R.to),oneDay=R.from===R.to,isTod=oneDay&&R.from===TODAY;
+  const cc=closingToday(),can=['owner','manager'].includes(S.role);
   const wildIn=r2(F.by.site+F.by.lien+F.by.cash+F.by.card);
-  return `<div class="ph"><div><h1>Finance du jour</h1><p>Ventes, parts agent / Wild, encaissements et caisse</p></div><div class="acts"><button class="btn" onclick="expenseModal()">${ic('plus')}Dépense</button><button class="btn pri" onclick="cashModal()">Clôture de caisse</button></div></div>
+  return `<div class="ph"><div><h1>Finance · ${R.label}</h1><p>Ventes (date de prestation), encaissements (date de paiement réelle), parts agent / Wild, dépenses</p></div><div class="acts"><button class="btn" onclick="expenseModal()">${ic('plus')}Dépense</button>${isTod?`<button class="btn pri" onclick="cashModal()">Clôture de caisse</button>`:''}</div></div>
+  ${finBar()}
   <div class="g g4">
-    <div class="card kpi hero span2"><div class="palm" data-palm="6"></div><div class="lb">Marge estimée du jour</div><div class="v">${aed(F.margin)}</div><div class="d">Part Wild ${aed(F.wild)} + storage ${aed(F.stIn+F.svIn)} − dépenses ${aed(F.exp)}</div></div>
-    <div class="card kpi"><div class="lb">Ventes</div><div class="v">${aed(F.sales)}</div><div class="d">Activités ${aed(F.act)} · options ${aed(F.opt)}</div></div>
-    <div class="card kpi"><div class="lb">Remises members</div><div class="v t-ol">${aed(F.disc)}</div><div class="d">−${CFG.member} % sur les activités</div></div>
+    <div class="card kpi hero span2"><div class="palm" data-palm="6"></div><div class="lb">Marge estimée · ${R.label}</div><div class="v">${aed(F.margin)}</div><div class="d">Part Wild ${aed(F.wild)} + storage & services encaissés ${aed(r2(F.stIn+F.svIn))} − dépenses ${aed(F.exp)}</div></div>
+    <button class="card kpi" onclick="finGoBookings('${R.from}','${R.to}')"><div class="lb">Ventes</div><div class="v">${aed(F.sales)}</div><div class="d">${F.n} bookings · activités ${aed(F.act)} · options ${aed(F.opt)}</div></button>
+    <div class="card kpi"><div class="lb">Commissions agents</div><div class="v t-or">${aed(F.comm)}</div><div class="d">part Wild ${aed(F.wild)}</div></div>
   </div>
-  ${cc?`<div class="card" style="border-color:var(--${cc.state==='approved'?'ok':'warn'})"><h3>Clôture de caisse <span class="pill p-${cc.state==='approved'?'ok':'warn'}">${cc.state==='approved'?'Validée':'À valider par le manager'}</span></h3><div class="line"><span>Attendu</span><b>${aed(cc.expected)}</b></div><div class="line"><span>Compté</span><b>${aed(cc.actual)}</b></div><div class="line"><span>Écart</span><b class="t-${cc.diff===0?'ok':'crit'}">${aed(cc.diff)}</b></div>${cc.state==='pending'&&can?`<button class="btn go" onclick="closingToday().state='approved';toast('Clôture validée');render()">Valider la clôture</button>`:''}</div>`:''}
+  <div class="g g4">
+    <div class="card kpi"><div class="lb">Encaissé sur la période</div><div class="v">${aed(r2(F.enc+F.stIn+F.svIn))}</div><div class="d">bookings ${aed(F.enc)} · storage ${aed(F.stIn)} · services ${aed(F.svIn)}</div></div>
+    <div class="card kpi"><div class="lb">Remises members</div><div class="v t-ol">${aed(F.disc)}</div><div class="d">−${CFG.member} % sur les activités</div></div>
+    <div class="card kpi"><div class="lb">Dépenses</div><div class="v">${aed(F.exp)}</div><div class="d">charges et partenaires externes</div></div>
+    <button class="card kpi" onclick="finGoBookings('${R.from}','${R.to}','due')"><div class="lb">Reste à encaisser</div><div class="v ${F.rest?'t-crit':''}">${aed(F.rest)}</div><div class="d">sur les bookings de la période</div></button>
+  </div>
+  ${isTod&&cc?`<div class="card" style="border-color:var(--${cc.state==='approved'?'ok':'warn'})"><h3>Clôture de caisse <span class="pill p-${cc.state==='approved'?'ok':'warn'}">${cc.state==='approved'?'Validée':'À valider par le manager'}</span></h3><div class="line"><span>Attendu</span><b>${aed(cc.expected)}</b></div><div class="line"><span>Compté</span><b>${aed(cc.actual)}</b></div><div class="line"><span>Écart</span><b class="t-${cc.diff===0?'ok':'crit'}">${aed(cc.diff)}</b></div>${cc.state==='pending'&&can?`<button class="btn go" onclick="closingToday().state='approved';toast('Clôture validée');render()">Valider la clôture</button>`:''}</div>`:isTod?'':'<p class="small muted" style="margin:0">La clôture de caisse reste liée à une journée : reviens sur « Aujourd’hui » pour la faire ou la valider.</p>'}
   <div class="g g2">
-    <div class="card"><h3>Encaissements bookings</h3>${Object.entries(PAYMODES).map(([k,l])=>{const v=F.by[k]||0;return`<div style="margin-bottom:10px"><div class="line"><span>${l}</span><b>${aed(v)}</b></div><div class="bar"><i style="width:${F.sales?v/F.sales*100:0}%;background:var(--${k==='agent'?'accent':'olive'})"></i></div></div>`}).join('')}
-      <div class="line"><span class="muted">Reçu directement par Wild</span><b>${aed(wildIn)}</b></div><div class="line"><span class="muted">Reste à encaisser</span><b class="t-crit">${aed(F.rest)}</b></div><p class="small muted" style="margin:6px 0 0">L'argent payé à l'agent est soldé dans l'onglet Agents.</p></div>
-    <div class="card"><h3>Dépenses du jour</h3>${S.expenses.filter(e=>e.date===TODAY).map(e=>`<div class="row"><div class="grow"><b>${esc(e.cat)}</b><small>${esc(e.sup)} · ${PAYSHORT[e.method]||'Virement'}${e.veh?' · '+e.veh:''}${e.receipt?' · reçu joint':''}</small></div><b>${aed(e.amount)}</b></div>`).join('')}</div>
-  </div>`;
+    <div class="card"><h3>Règlements des bookings de la période <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">par mode</span></h3>${Object.entries(PAYMODES).map(([k,l])=>{const v=F.by[k]||0;return`<div style="margin-bottom:10px"><div class="line"><span>${l}</span><b>${aed(v)}</b></div><div class="bar"><i style="width:${F.sales?v/F.sales*100:0}%;background:var(--${k==='agent'?'accent':'olive'})"></i></div></div>`}).join('')}
+      <div class="line"><span class="muted">Reçu directement par Wild</span><b>${aed(wildIn)}</b></div><div class="line"><span class="muted">Reste à encaisser</span><b class="t-crit">${aed(F.rest)}</b></div><p class="small muted" style="margin:6px 0 0">L'argent payé à l'agent est soldé dans l'onglet Agents. Le storage mensuel n'est jamais réparti jour par jour : on compte les paiements reçus sur la période.</p></div>
+    <div class="card"><h3>Dépenses · ${R.label}</h3>${S.expenses.filter(e=>e.date>=R.from&&e.date<=R.to).map(e=>`<div class="row"><div class="grow"><b>${esc(e.cat)}</b><small>${oneDay?'':fmtD(e.date)+' · '}${esc(e.sup)} · ${PAYSHORT[e.method]||'Virement'}${e.veh?' · '+e.veh:''}${e.receipt?' · reçu joint':''}</small></div><b>${aed(e.amount)}</b></div>`).join('')||'<div class="empty">Aucune dépense sur la période</div>'}</div>
+  </div>
+  <div class="card"><h3>Transactions de la période <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">clique une ligne pour le détail</span></h3><div class="tw"><table class="tbl"><thead><tr><th>Date</th><th>Client</th><th>Activité</th><th class="num">Total</th><th class="num">Agent</th><th class="num">Wild</th><th class="num">Encaissé</th><th class="num">Reste</th></tr></thead><tbody>
+   ${F.bs.slice().sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time)).map(b=>{const c=calc(b);return`<tr class="click" onclick="openB('${b.id}')"><td class="tm">${fmtD(b.date)} ${b.time}</td><td><b>${esc(b.client)}</b></td><td>${svcLabel(b)}</td><td class="num">${aed(c.total)}</td><td class="num t-or">${c.agentPart?aed(c.agentPart):'—'}</td><td class="num t-ol">${aed(c.wildPart)}</td><td class="num">${aed(c.paid)}</td><td class="num ${c.rest?'t-crit':''}">${c.rest?aed(c.rest):'—'}</td></tr>`}).join('')||'<tr><td colspan="8"><div class="empty">Aucun booking sur la période</div></td></tr>'}
+  </tbody></table></div>
+  ${S.storage.flatMap(s=>s.payments.map(p=>({s,p}))).filter(({p})=>p.date>=R.from&&p.date<=R.to).map(({s,p})=>`<div class="row" style="cursor:pointer" onclick="stDetail('${s.id}')"><span class="pill p-ol">Storage</span><div class="grow"><b>${esc((client(s.phone)||{}).name||'')}</b><small>place ${s.spot} · ${monthLbl(p.month)} · reçu le ${fmtD(p.date)} · ${PAYSHORT[p.mode]||p.mode}</small></div><b>${aed(p.amount)}</b></div>`).join('')}</div>`;
 };
 VIEWS.reports=()=>{
   const bs=S.bookings.filter(b=>b.date.slice(0,7)===MONTH&&b.date<=TODAY&&live(b)),cs=bs.map(calc);const sum=k=>r2(cs.reduce((s,c)=>s+c[k],0));
