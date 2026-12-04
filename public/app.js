@@ -100,8 +100,10 @@ function demoStorage(){[['+971 50 222 1188','Can-Am X3 RS (noir)','buggy','wash'
  .forEach(([phone,vehicle,type,plan,spot,start,paidThrough],i)=>S.storage.push({id:'ST'+(i+1),phone,vehicle,type,plan,spot,start,paidThrough,locker:true,payments:[],active:true}));
 S.services.push({id:'SV1',phone:'+971 50 222 1188',service:'setup',date:addDays(TODAY,2),time:'15:00',price:1800,paid:false,note:'8 personnes, coucher de soleil'});
 S.services.push({id:'SV2',phone:'+971 52 908 1144',service:'bbq',date:addDays(TODAY,-3),time:'17:00',price:450,paid:true,note:''});S.expenses.forEach(e=>e.date=TODAY)}
-const stMonthly=s=>STORAGE[s.type][s.plan];
+const stMonthly=s=>s.price!=null&&s.price!==''?r2(+s.price):STORAGE[s.type][s.plan];
 const stDue=s=>s.active&&s.paidThrough<MONTH;
+const stLog=(s,x)=>(s.history=s.history||[]).push({t:hm(now()),d:TODAY,x});
+const stPlanLbl=s=>(s.plan==='wash'?'Storage + lavage':'Storage seul')+(s.locker?' + casier':'');
 
 /* ---------- Bookings ---------- */
 function mkB(o){const b=Object.assign({date:TODAY,dur:60,items:{},safari:{},sunit:{},options:[],oprice:{},unit:{},gear:{},demands:[],arrivedAt:null,alerted:{},member:false,agentId:'',pct:0,channel:'WhatsApp',pays:[],vehicles:[],guide:'',contract:false,briefing:false,status:'up',ext:{},after:null,history:[],notes:''},o);
@@ -464,7 +466,7 @@ function clientDrawer(phone){
    <label class="cbox ${c.member?'member':''}"><input type="checkbox" ${c.member?'checked':''} onchange="setMember('${esc(c.phone)}',this.checked)"><span style="flex:1"><b>Wild member</b><br><small class="muted">−${CFG.member} % sur toutes les activités, pour lui et ses amis · −20 % au Wild Coffee${c.memberSince?' · depuis '+monthLbl(c.memberSince):''}</small></span></label>
    <div class="g g3"><div class="stat"><b>${s.visits}</b><span>Visites</span></div><div class="stat or"><b>${aed(s.spend)}</b><span>Dépensé</span></div><div class="stat"><b>${s.last?fmtD(s.last):'—'}</b><span>Dernière</span></div></div>
    <div class="copy" style="user-select:all">${esc(c.phone)}</div>
-   ${s.st.length?`<div class="grp">Storage</div>${s.st.map(x=>`<div class="row"><div class="grow"><b>${esc(x.vehicle)} · place ${x.spot}</b><small>${STORAGE[x.type].name} · ${x.plan==='wash'?'Storage + lavage':'Storage seul'} · ${aed(stMonthly(x))}/mois · payé jusqu'à ${monthLbl(x.paidThrough)}</small></div>${stDue(x)?`<button class="btn pri sm" onclick="stPayModal('${x.id}')">Encaisser</button>`:'<span class="pill p-ok">À jour</span>'}</div>`).join('')}`:''}
+   ${s.st.length?`<div class="grp">Storage</div>${s.st.map(x=>`<div class="row" style="cursor:pointer" onclick="if(!event.target.closest('button'))stDetail('${x.id}')"><div class="grow"><b>${esc(x.vehicle)} · place ${x.spot}</b><small>${STORAGE[x.type].name} · ${stPlanLbl(x)} · ${aed(stMonthly(x))}/mois · payé jusqu'à ${monthLbl(x.paidThrough)}</small></div>${stDue(x)?`<button class="btn pri sm" onclick="stPayModal('${x.id}')">Encaisser</button>`:'<span class="pill p-ok">À jour</span>'}</div>`).join('')}`:''}
    <div class="grp">Historique (${s.bs.length})</div>
    ${s.bs.slice(0,12).map(b=>{const k=calc(b);return`<div class="row" style="cursor:pointer" onclick="openB('${b.id}')"><div class="grow"><b>${fmtD(b.date)} · ${svcLabel(b)}</b><small>${b.num} · ${b.agentId?esc(S.agents[b.agentId].name):esc(b.channel)}${b.after?' · '+({content:'satisfait',moyen:'moyen',mecontent:'mécontent'}[b.after.mood])+(b.after.review==='relancer'?' · review à relancer':b.after.review==='faite'?' · review faite':''):''}</small></div><b>${aed(k.total)}</b></div>`}).join('')||'<div class="muted">Aucun booking</div>'}
    <label class="fld"><span>Notes</span><textarea rows="2" onchange="client('${esc(c.phone)}').notes=this.value">${esc(c.notes)}</textarea></label>
@@ -575,15 +577,96 @@ VIEWS.storage=()=>{
     <div class="card kpi hero span2"><div class="palm" data-palm="6"></div><div class="lb">Revenu storage mensuel</div><div class="v">${aed(mrr)}</div><div class="d">${act.length} machines stockées · ${due.length} impayé(s) pour ${monthLbl(MONTH)}</div></div>
     ${Object.entries(STORAGE).map(([k,p])=>`<div class="card kpi"><div class="lb">Places ${p.name.toLowerCase()}</div><div class="v">${occ(k)} <small>/ ${p.cap}</small></div><div class="bar" style="margin-top:10px"><i style="width:${occ(k)/p.cap*100}%;background:var(--olive)"></i></div></div>`).join('')}
   </div>
-  <div class="card"><h3>Contrats</h3><div class="tw"><table class="tbl"><thead><tr><th>Place</th><th>Client</th><th>Machine</th><th>Formule</th><th class="num">Mensuel</th><th>Payé jusqu'à</th><th></th></tr></thead><tbody>
-  ${act.map(s=>{const c=client(s.phone);return`<tr class="click" onclick="clientDrawer('${esc(s.phone)}')"><td class="tm">${s.spot}</td><td><b>${esc(c.name)}</b> <span class="wm">Wild member</span></td><td>${esc(s.vehicle)} <small class="muted">${STORAGE[s.type].name}</small></td><td>${s.plan==='wash'?'Storage + lavage':'Storage seul'}${s.locker?' <small class="muted">+ casier</small>':''}</td><td class="num"><b>${aed(stMonthly(s))}</b></td><td>${stDue(s)?`<span class="pill p-crit">${monthLbl(s.paidThrough)}</span>`:`<span class="pill p-ok">${monthLbl(s.paidThrough)}</span>`}</td><td onclick="event.stopPropagation()">${stDue(s)?`<button class="btn pri sm" onclick="stPayModal('${s.id}')">Encaisser</button>`:`<button class="btn sm" onclick="stPayModal('${s.id}')">Payer d'avance</button>`}</td></tr>`}).join('')}
-  </tbody></table></div></div>
+  <div class="card"><h3>Contrats <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">clique une carte pour gérer le contrat</span></h3>
+   <div class="g g3">${act.map(stCard).join('')||'<div class="empty">Aucun contrat actif</div>'}</div></div>
+  ${S.storage.some(s=>!s.active)?`<div class="card"><h3>Contrats résiliés / archivés (${S.storage.filter(s=>!s.active).length}) <button class="btn sm" onclick="S.stShowOld=!S.stShowOld;render()">${S.stShowOld?'Masquer':'Afficher'}</button></h3>
+   ${S.stShowOld?S.storage.filter(s=>!s.active).map(s=>{const c=client(s.phone)||{name:'?'};return`<div class="row" style="cursor:pointer" onclick="stDetail('${s.id}')"><div class="grow"><b>${s.spot} · ${esc(c.name)}</b><small>${esc(s.vehicle)} · ${stPlanLbl(s)} · ${s.archived?'archivé':'résilié'}${s.end?' le '+fmtD(s.end):''} · ${s.payments.length} paiement(s) conservé(s)</small></div><span class="pill p-grey">${s.archived?'Archivé':'Résilié'}</span></div>`}).join(''):''}</div>`:''}
   <div class="g g2">
-    <div class="card"><h3>Tarifs mensuels <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">AED par machine</span></h3><div class="tw"><table class="tbl ptable"><thead><tr><th>Formule</th>${Object.values(STORAGE).map(p=>`<th class="num">${p.name}</th>`).join('')}</tr></thead><tbody><tr><td>Storage seul</td>${Object.values(STORAGE).map(p=>`<td class="num">${p.storage.toLocaleString('en-US')}</td>`).join('')}</tr><tr><td>Storage + lavage</td>${Object.values(STORAGE).map(p=>`<td class="num">${p.wash.toLocaleString('en-US')}</td>`).join('')}</tr></tbody></table></div><p class="small muted" style="margin:10px 0 0">Le lavage est inclus après chaque sortie. Casier personnel, WC et douches inclus. La location BBQ est facturée en plus.</p></div>
+    <div class="card"><h3>Tarifs mensuels <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">AED par machine</span></h3><div class="tw"><table class="tbl ptable"><thead><tr><th>Formule</th>${Object.values(STORAGE).map(p=>`<th class="num">${p.name}</th>`).join('')}</tr></thead><tbody><tr><td>Storage seul</td>${Object.entries(STORAGE).map(([k,p])=>`<td class="num">${S.role==='owner'?`<input type="number" style="width:88px" value="${p.storage}" onchange="stTarif('${k}','storage',this.value)" aria-label="Tarif storage ${p.name}">`:p.storage.toLocaleString('en-US')}</td>`).join('')}</tr><tr><td>Storage + lavage</td>${Object.entries(STORAGE).map(([k,p])=>`<td class="num">${S.role==='owner'?`<input type="number" style="width:88px" value="${p.wash}" onchange="stTarif('${k}','wash',this.value)" aria-label="Tarif lavage ${p.name}">`:p.wash.toLocaleString('en-US')}</td>`).join('')}</tr></tbody></table></div><p class="small muted" style="margin:10px 0 0">Le lavage est inclus après chaque sortie. Casier personnel, WC et douches inclus. La location BBQ est facturée en plus.${S.role==='owner'?' Modifier un tarif ne change jamais les contrats existants sans ta confirmation.':''}</p></div>
     <div class="card"><h3>Wild Membership <span class="wm">Inclus avec le storage</span></h3><div class="g"><div class="perk"><b class="big">−20 %</b><div>Café et snacks au Wild Coffee</div></div><div class="perk"><b class="big">−20 %</b><div>Sur toutes les activités, pour le membre et ses amis. Appliqué automatiquement au booking.</div></div></div></div>
   </div>
   <div class="card"><h3>BBQ & installations dans les dunes</h3>${S.services.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(x=>`<div class="row"><div class="grow"><b>${STORAGE_SERVICES[x.service]}</b><small>${esc(client(x.phone).name)} · ${fmtD(x.date)} ${x.time}${x.note?' · '+esc(x.note):''}</small></div><b>${aed(x.price)}</b>${x.paid?'<span class="pill p-ok">Payé</span>':`<button class="btn pri sm" onclick="svcPay('${x.id}')">Encaisser</button>`}</div>`).join('')||'<div class="empty">Aucun service prévu</div>'}</div>`;
 };
+/* Carte contrat (lisible sur mobile) */
+function stCard(s){const c=client(s.phone)||{name:'?'};
+  return `<button class="card" style="text-align:left;cursor:pointer;align-items:stretch" onclick="stDetail('${s.id}')">
+   <div class="line" style="border:0"><b style="font-size:17px">${s.spot} · ${esc(c.name)}</b><span class="pill p-${stDue(s)?'crit':'ok'}">${stDue(s)?'Impayé':'À jour'}</span></div>
+   <div class="small muted">${esc(s.vehicle)} · ${STORAGE[s.type].name} · ${stPlanLbl(s)}</div>
+   <div class="line" style="border:0"><span>${aed(stMonthly(s))}/mois${s.price!=null&&s.price!==''?' <small class="t-or">tarif spécial</small>':''}</span><b>payé jusqu'à ${monthLbl(s.paidThrough)}</b></div></button>`}
+/* Fiche contrat : toutes les actions owner */
+function stDetail(id){const s=S.storage.find(x=>x.id===id);if(!s)return;const c=client(s.phone)||{name:'?',phone:s.phone};
+  modal(mh('Contrat '+s.spot,`${esc(c.name)} · ${esc(s.vehicle)}`)+`<div class="sb">
+   <div class="acts"><span class="pill p-${s.active?(stDue(s)?'crit':'ok'):'grey'}">${s.active?(stDue(s)?'Impayé '+monthLbl(s.paidThrough):'À jour'):(s.archived?'Archivé':'Résilié')}</span><span class="pill p-ol">${STORAGE[s.type].name}</span></div>
+   <div class="g g2"><div class="stat"><span>Mensuel</span><b>${aed(stMonthly(s))}</b></div><div class="stat"><span>Payé jusqu'à</span><b>${monthLbl(s.paidThrough)}</b></div><div class="stat"><span>Début</span><b>${fmtD(s.start)}</b></div><div class="stat"><span>Formule</span><b class="small">${stPlanLbl(s)}</b></div></div>
+   ${s.note?`<div class="note">${esc(s.note)}</div>`:''}
+   <div class="grp">Paiements (conservés même après résiliation)</div>
+   ${s.payments.slice().reverse().map(p=>`<div class="row"><div class="grow"><b>${monthLbl(p.month)}</b><small>reçu le ${fmtD(p.date)} · ${PAYSHORT[p.mode]||p.mode}</small></div><b>${aed(p.amount)}</b></div>`).join('')||'<div class="muted small">Aucun paiement enregistré</div>'}
+   ${(s.history||[]).length?`<div class="grp">Suivi et modifications</div>${s.history.slice().reverse().map(h=>`<div class="small muted">${fmtD(h.d)} ${h.t} · ${esc(h.x)}</div>`).join('')}`:''}
+   <div class="grp">Actions</div>
+   <div class="acts">
+    ${s.active?`<button class="btn pri sm" onclick="stPayModal('${s.id}')">${stDue(s)?'Encaisser':'Renouveler / payer d’avance'}</button>
+    <button class="btn sm" onclick="stEditModal('${s.id}')">Modifier / changer d'offre</button>
+    <button class="btn sm" onclick="clientDrawer('${esc(s.phone)}')">Fiche client</button>
+    <button class="btn sm exc" onclick="if(this.dataset.sure){stTerminate('${s.id}')}else{this.dataset.sure=1;this.textContent='Confirmer la résiliation'}">Résilier</button>`:
+    `<button class="btn sm" onclick="stReactivate('${s.id}')">Réactiver</button>
+    ${s.archived?'':`<button class="btn sm" onclick="stArchive('${s.id}')">Archiver</button>`}
+    <button class="btn sm" onclick="clientDrawer('${esc(s.phone)}')">Fiche client</button>
+    <button class="btn sm exc" onclick="stDeleteC('${s.id}')">Supprimer</button>`}
+   </div></div><div class="sf"><button class="btn pri" onclick="closeModal()">Fermer</button></div>`,{drawer:true});
+}
+function stEditModal(id){const s=S.storage.find(x=>x.id===id);
+  modal(mh('Modifier le contrat '+s.spot,esc((client(s.phone)||{}).name||''))+`<div class="sb">
+   <div class="g g2">
+    <label class="fld"><span>Type</span><select id="sedT" onchange="$('#sedStd').textContent=aed(STORAGE[this.value][$('#sedF').value])">${Object.entries(STORAGE).map(([k,p])=>`<option value="${k}" ${s.type===k?'selected':''}>${p.name}</option>`).join('')}</select></label>
+    <label class="fld"><span>Formule</span><select id="sedF" onchange="$('#sedStd').textContent=aed(STORAGE[$('#sedT').value][this.value])"><option value="storage" ${s.plan==='storage'?'selected':''}>Storage seul</option><option value="wash" ${s.plan==='wash'?'selected':''}>Storage + lavage</option></select></label>
+    <label class="fld"><span>Machine</span><input id="sedV" value="${esc(s.vehicle)}"></label>
+    <label class="fld"><span>Place</span><input id="sedS" value="${esc(s.spot)}"></label>
+    <label class="fld"><span>Prix mensuel spécial (vide = tarif standard <span id="sedStd">${aed(STORAGE[s.type][s.plan])}</span>)</span><input id="sedP" type="number" inputmode="decimal" value="${s.price!=null&&s.price!==''?s.price:''}" placeholder="Tarif standard"></label>
+    <label class="fld"><span>Début du contrat</span><input id="sedD" type="date" value="${s.start}"></label></div>
+   <label class="cbox"><input type="checkbox" id="sedL" ${s.locker?'checked':''}><span>Casier personnel</span></label>
+   <label class="fld"><span>Note (modalités de paiement, options…)</span><input id="sedN" value="${esc(s.note||'')}"></label>
+   <label class="fld"><span>Raison de la modification</span><input id="sedW" placeholder="Ex. changement de machine, geste commercial"></label>
+   <p class="small muted" style="margin:0">Le changement ne touche que ce contrat : les mois déjà payés et l'historique sont conservés.</p>
+  </div><div class="sf"><button class="btn ghost" onclick="stDetail('${id}')">Annuler</button><button class="btn pri" onclick="stEditSave('${id}')">Enregistrer</button></div>`);
+}
+function stEditSave(id){const s=S.storage.find(x=>x.id===id);
+  const t=$('#sedT').value,f=$('#sedF').value,v=$('#sedV').value.trim(),sp=$('#sedS').value.trim(),pr=$('#sedP').value.trim(),d=$('#sedD').value||s.start,why=$('#sedW').value.trim();
+  if(!v||!sp)return toast('Machine et place sont obligatoires');
+  if(S.storage.some(x=>x.id!==id&&x.active&&x.spot.toLowerCase()===sp.toLowerCase()))return toast('La place '+sp+' est déjà occupée');
+  if(t!==s.type&&S.storage.filter(x=>x.id!==id&&x.active&&x.type===t).length>=STORAGE[t].cap)return toast('Capacité '+STORAGE[t].name+' atteinte ('+STORAGE[t].cap+' places)');
+  if(pr!==''&&!(+pr>=0))return toast('Prix mensuel invalide');
+  const before={type:s.type,plan:s.plan,vehicle:s.vehicle,spot:s.spot,price:s.price,start:s.start,locker:s.locker,note:s.note};
+  const ch=[];const cmp=(l,a,b)=>{if(String(a??'')!==String(b??''))ch.push(l+' : '+(a===''||a==null?'—':a)+' → '+(b===''||b==null?'—':b))};
+  cmp('Type',STORAGE[before.type].name,STORAGE[t].name);cmp('Formule',before.plan,f);cmp('Machine',before.vehicle,v);cmp('Place',before.spot,sp);
+  cmp('Prix spécial',before.price??'',pr);cmp('Début',before.start,d);cmp('Casier',before.locker?'oui':'non',$('#sedL').checked?'oui':'non');
+  Object.assign(s,{type:t,plan:f,vehicle:v,spot:sp,price:pr===''?null:+pr,start:d,locker:$('#sedL').checked,note:$('#sedN').value.trim()});
+  if(ch.length)stLog(s,'Modifié par '+ROLES[S.role].name+' : '+ch.join(' · ')+(why?' · raison : '+why:''));
+  render();toast(ch.length?'Contrat mis à jour':'Aucune modification');stDetail(id)}
+function stTerminate(id){const s=S.storage.find(x=>x.id===id);s.active=false;s.end=TODAY;
+  stLog(s,'Contrat résilié par '+ROLES[S.role].name+' · paiements et historique conservés');
+  render();toast('Contrat résilié · la place '+s.spot+' est libérée');stDetail(id)}
+function stReactivate(id){const s=S.storage.find(x=>x.id===id);
+  if(S.storage.some(x=>x.id!==id&&x.active&&x.spot.toLowerCase()===s.spot.toLowerCase()))return toast('La place '+s.spot+' est maintenant occupée : modifie la place avant de réactiver');
+  if(S.storage.filter(x=>x.id!==id&&x.active&&x.type===s.type).length>=STORAGE[s.type].cap)return toast('Capacité '+STORAGE[s.type].name+' atteinte');
+  s.active=true;s.archived=false;s.end=null;stLog(s,'Contrat réactivé par '+ROLES[S.role].name);render();toast('Contrat réactivé');stDetail(id)}
+function stArchive(id){const s=S.storage.find(x=>x.id===id);s.archived=true;stLog(s,'Contrat archivé par '+ROLES[S.role].name);render();toast('Contrat archivé');stDetail(id)}
+function stDeleteC(id){const s=S.storage.find(x=>x.id===id);
+  if(s.payments.length)return toast('Ce contrat a des paiements : utilise Résilier ou Archiver pour préserver les écritures financières');
+  modal(mh('Supprimer le contrat '+s.spot+' ?')+`<div class="sb"><p style="margin:0">Suppression définitive (aucun paiement n'est enregistré sur ce contrat). Cette action ne peut pas être annulée.</p></div>
+  <div class="sf"><button class="btn" onclick="stDetail('${id}')">Garder</button><button class="btn" style="color:var(--crit);border-color:var(--crit)" onclick="S.storage=S.storage.filter(x=>x.id!=='${id}');closeModal();render();toast('Contrat supprimé')">Supprimer définitivement</button></div>`)}
+/* Changement de grille tarifaire : jamais rétroactif sans confirmation explicite */
+function stTarif(t,p,v){v=+v||0;const old=STORAGE[t][p];if(v===old||!(v>0)){render();return}
+  const aff=S.storage.filter(s=>s.active&&s.type===t&&s.plan===p&&(s.price==null||s.price===''));
+  if(!aff.length){STORAGE[t][p]=v;toast('Tarif mis à jour');render();return}
+  S._tarif={t,p,v,old};
+  modal(mh('Changer le tarif',STORAGE[t].name+' · '+(p==='wash'?'Storage + lavage':'Storage seul'))+`<div class="sb">
+   <div class="line"><span>Tarif actuel</span><b>${aed(old)}</b></div><div class="line tot"><span>Nouveau tarif</span><span>${aed(v)}</span></div>
+   <p class="small" style="margin:0"><b>${aff.length} contrat(s) actif(s)</b> utilisent ce tarif. L'appliquer aussi à eux (à partir du prochain mois), ou garder leur tarif actuel ?</p></div>
+   <div class="sf"><button class="btn" onclick="stTarifGo(false)">Garder leur tarif actuel</button><button class="btn pri" onclick="stTarifGo(true)">Appliquer aux contrats existants</button></div>`)}
+function stTarifGo(retro){const{t,p,v,old}=S._tarif;
+  if(!retro)S.storage.filter(s=>s.active&&s.type===t&&s.plan===p&&(s.price==null||s.price==='')).forEach(s=>{s.price=old;stLog(s,'Tarif figé à '+aed(old)+' lors du changement de grille ('+aed(old)+' → '+aed(v)+')')});
+  else S.storage.filter(s=>s.active&&s.type===t&&s.plan===p&&(s.price==null||s.price==='')).forEach(s=>stLog(s,'Nouvelle grille appliquée : '+aed(old)+' → '+aed(v)));
+  STORAGE[t][p]=v;closeModal();render();toast('Tarif mis à jour'+(retro?' et appliqué aux contrats':' · contrats existants inchangés'))}
 function stContractModal(phone){
   const c=phone?client(phone):null;
   modal(mh('Nouveau contrat storage')+`<div class="sb"><label class="fld"><span>Téléphone du client</span><input id="scp" value="${esc(c?.phone||'')}" placeholder="+971 …" oninput="const k=client(this.value);$('#scn').value=k?k.name:$('#scn').value;$('#scinfo').textContent=k?'Client existant : '+k.name:''"></label><small class="t-ok" id="scinfo">${c?'Client existant : '+esc(c.name):''}</small><label class="fld"><span>Nom</span><input id="scn" value="${esc(c?.name||'')}"></label>
@@ -596,8 +679,10 @@ function stContractModal(phone){
 function stPrice(){$('#scprice').textContent=aed(STORAGE[$('#sct').value][$('#scf').value])}
 function saveContract(){const p=$('#scp').value.trim(),n=$('#scn').value.trim(),v=$('#scv').value.trim(),sp=$('#scs').value.trim();if(digits(p).length<6||!n||!v||!sp){toast('Téléphone, nom, machine et place sont obligatoires');return}
   if(S.storage.some(s=>s.active&&s.spot.toLowerCase()===sp.toLowerCase())){toast('La place '+sp+' est déjà occupée');return}
+  const sct=$('#sct').value;if(S.storage.filter(s=>s.active&&s.type===sct).length>=STORAGE[sct].cap){toast('Capacité '+STORAGE[sct].name+' atteinte ('+STORAGE[sct].cap+' places)');return}
   let c=client(p);if(!c){c={name:n,phone:p,country:'',member:true,memberSince:MONTH,notes:''};S.clients.push(c)}else{c.member=true;c.memberSince=c.memberSince||MONTH}
-  const s={id:uid(),phone:c.phone,vehicle:v,type:$('#sct').value,plan:$('#scf').value,spot:sp,start:TODAY,paidThrough:addDays(MONTH+'-01',-1).slice(0,7),locker:$('#scl').checked,payments:[],active:true};
+  const s={id:uid(),phone:c.phone,vehicle:v,type:sct,plan:$('#scf').value,spot:sp,start:TODAY,paidThrough:addDays(MONTH+'-01',-1).slice(0,7),locker:$('#scl').checked,payments:[],active:true,history:[]};
+  stLog(s,'Contrat créé par '+ROLES[S.role].name);
   S.storage.push(s);closeModal();render();toast('Contrat créé · '+c.name+' est Wild member');stPayModal(s.id)}
 function stPayModal(id){const s=S.storage.find(x=>x.id===id),c=client(s.phone);const next=addDays(s.paidThrough+'-28',5).slice(0,7);S._sp={mode:'card'};
   modal(mh('Paiement storage',`${esc(c.name)} · ${esc(s.vehicle)} · place ${s.spot}`)+`<div class="sb"><div class="line"><span>Mois</span><b>${monthLbl(next)}</b></div><div class="line tot"><span>Montant</span><span>${aed(stMonthly(s))}</span></div>
