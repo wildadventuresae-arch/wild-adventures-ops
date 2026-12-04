@@ -261,10 +261,10 @@ function alerts(){
   S.vehicles.filter(v=>svcLeft(v)<0).forEach(v=>A.push({lvl:'crit',t:`${v.id} service dépassé`,s:`${Math.abs(svcLeft(v))} h de dépassement`,btn:'Maintenance',fn:`maintModal('${v.id}')`}));
   Object.values(S.agents).map(a=>agentPeriod(a,MONTH)).forEach(r=>{if(r.restWild>500)A.push({lvl:'act',t:`${r.a.name} doit ${aed(r.restWild)} à Wild`,s:monthLbl(MONTH),btn:'Voir',fn:`S.agSel='${r.a.id}';S.agPer='month';S.agMonth=MONTH;go('agents')`});if(r.restAgent>500)A.push({lvl:'act',t:`Wild doit ${aed(r.restAgent)} à ${r.a.name}`,s:monthLbl(MONTH),btn:'Voir',fn:`S.agSel='${r.a.id}';S.agPer='month';S.agMonth=MONTH;go('agents')`})});
   Object.entries(S.stock).forEach(([cat,arr])=>arr.filter(i=>i[1]<=i[2]).forEach(i=>A.push({lvl:'act',t:`Stock ${i[0]} = ${i[1]}`,s:`Minimum ${i[2]} · ${catName(cat)}`,btn:'Commander',fn:`orderItem('${cat}','${esc(i[0])}')`})));
-  S.staff.filter(s=>s.status==='late').forEach(s=>A.push({lvl:'act',t:`${s.name} en retard ${s.late} min`,s:`Shift ${s.shift}`,btn:'Voir',fn:`go('staff')`}));
+  S.staff.filter(s=>s.status==='late'&&s.late>0&&!s.justif).forEach(s=>A.push({lvl:'act',t:`${s.name} en retard ${s.late} min`,s:`Shift ${s.shift} · pointé ${s.in||'—'}`,btn:'Ouvrir',fn:`staffDrawer('${esc(s.name)}')`}));
   if(closingToday()&&closingToday().state==='pending')A.push({lvl:'act',t:'Clôture de caisse à valider',s:'Écart '+aed(closingToday().diff),btn:'Valider',fn:`go('finance')`});
   S.services.filter(x=>x.date===addDays(TODAY,1)||x.date===addDays(TODAY,2)).forEach(x=>A.push({lvl:'info',t:`${STORAGE_SERVICES[x.service]} le ${fmtD(x.date)}`,s:`${client(x.phone).name} · ${x.time}`}));
-  S.vehicles.filter(v=>svcLeft(v)>=0&&svcLeft(v)<5).forEach(v=>A.push({lvl:'info',t:`${v.id} service dans ${svcLeft(v)} h`,s:v.svcType}));
+  S.vehicles.filter(v=>svcLeft(v)>=0&&svcLeft(v)<5).forEach(v=>A.push({lvl:'info',t:`${v.id} service dans ${svcLeft(v)} h`,s:v.svcType,btn:'Ouvrir',fn:`machineModal('${v.id}')`}));
   return A;
 }
 const catName=c=>({parts:'Pièces',coffee:'Wild Coffee',camp:'BBQ & camp',cleaning:'Nettoyage'}[c]);
@@ -548,11 +548,23 @@ function settleModal(id,per){const a=S.agents[id];const months=per.length===4?[.
    ${open.length>1?`<div class="small muted">${open.length} mois à régler : ${open.map(x=>monthLbl(x.m)).join(', ')}</div>`:''}
    <div class="split"><div><small>${esc(a.name)} doit à Wild</small><b>${aed(W)}</b></div><div><small>Wild doit à ${esc(a.name)}</small><b style="color:var(--info)">${aed(G)}</b></div></div>
    <div class="line tot"><span>${W-G>0.009?esc(a.name)+' paie Wild':G-W>0.009?'Wild paie '+esc(a.name):'Compensation exacte'}</span><span>${aed(Math.abs(W-G))}</span></div>
-   <p class="small muted" style="margin:0">Les deux montants se compensent : un seul paiement de la différence suffit. Les deux sens sont enregistrés pour l'historique.</p></div>
+   <label class="fld"><span>Montant réglé maintenant (AED)</span><input id="stAmt" type="number" inputmode="decimal" value="${r2(Math.abs(W-G))}"></label>
+   <p class="small muted" style="margin:0">Les deux montants se compensent : un seul paiement de la différence suffit. Un règlement partiel est possible : le reste restera dû et visible. Tout est gardé dans l'historique.</p></div>
    <div class="sf"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn pri" onclick="doSettle('${id}','${per}')">Enregistrer le règlement</button></div>`)}
-function doSettle(id,per){const a=S.agents[id];const months=per.length===4?[...new Set(S.bookings.filter(b=>b.agentId===id&&b.date.startsWith(per)).map(b=>b.date.slice(0,7)))]:[per];
-  months.forEach(m=>{const r=agentPeriod(a,m);if(r.restWild>0.009)S.settlements.push({agentId:id,month:m,amount:r.restWild,date:TODAY});if(r.restAgent>0.009)S.settlements.push({agentId:id,month:m,amount:-r.restAgent,date:TODAY})});
-  closeModal();render();toast('Règlement enregistré avec '+a.name)}
+function doSettle(id,per){const a=S.agents[id];const months=(per.length===4?[...new Set(S.bookings.filter(b=>b.agentId===id&&b.date.startsWith(per)).map(b=>b.date.slice(0,7)))]:[per]).sort();
+  const rs=months.map(m=>agentPeriod(a,m));
+  const W=r2(rs.reduce((s,r)=>s+r.restWild,0)),G=r2(rs.reduce((s,r)=>s+r.restAgent,0)),net=r2(W-G);
+  let amt=+($('#stAmt')?.value)||Math.abs(net);
+  if(!(amt>0)&&Math.abs(net)>0.009)return toast('Indique le montant réglé');
+  amt=Math.min(amt,Math.abs(net));
+  const partial=amt<Math.abs(net)-0.009,dir=net>=0?1:-1;
+  /* 1. Les deux sens se compensent toujours en entier (aucun argent ne bouge pour cette partie) */
+  months.forEach((m,i)=>{const r=rs[i];const opp=dir>0?r.restAgent:r.restWild;
+    if(opp>0.009){S.settlements.push({agentId:id,month:m,amount:dir>0?-opp:opp,date:TODAY});S.settlements.push({agentId:id,month:m,amount:dir>0?opp:-opp,date:TODAY})}});
+  /* 2. Le paiement réel (total ou partiel) s'impute sur les mois les plus anciens d'abord */
+  months.forEach(m=>{if(amt<=0.009)return;const r=agentPeriod(a,m);const due=dir>0?r.restWild:r.restAgent;
+    if(due>0.009){const x=r2(Math.min(due,amt));S.settlements.push({agentId:id,month:m,amount:dir>0?x:-x,date:TODAY});amt=r2(amt-x)}});
+  closeModal();render();toast(partial?'Règlement partiel enregistré avec '+a.name+' · reste dû visible dans l\'onglet Agents':'Règlement enregistré avec '+a.name)}
 function agentModal(id){const a=id?S.agents[id]:{name:'',pct:20,phone:''};modal(mh(id?'Modifier l\'agent':'Nouvel agent')+`<div class="sb"><label class="fld"><span>Nom</span><input id="agn" value="${esc(a.name)}"></label><label class="fld"><span>Commission (%)</span><input id="agp" type="number" value="${a.pct}"></label><label class="fld"><span>WhatsApp</span><input id="agw" value="${esc(a.phone)}"></label><p class="small muted" style="margin:0">Le pourcentage est figé sur chaque booking : le modifier ne change pas les bookings déjà saisis.</p></div><div class="sf"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn pri" onclick="saveAgent('${id||''}')">Enregistrer</button></div>`)}
 function saveAgent(id){const n=$('#agn').value.trim();if(!n){toast('Indique un nom');return}id=id||'a'+Date.now().toString(36);S.agents[id]={id,name:n,pct:+$('#agp').value||0,phone:$('#agw').value.trim()};closeModal();render();toast('Agent enregistré')}
 VIEWS.storage=()=>{
@@ -634,7 +646,7 @@ VIEWS.staff=()=>{
   return `<div class="ph"><div><h1>Staff aujourd'hui</h1><p>Pointage et disponibilité · chacun pointe depuis l'App Guide, ou la réception change le statut ici</p></div>${['owner','manager'].includes(S.role)?`<button class="btn" onclick="staffModal()">${ic('plus')}Membre</button>`:''}</div>
   <div class="g g5"><div class="stat ok"><b>${c('present')}</b><span>Présents</span></div><div class="stat warn"><b>${c('late')}</b><span>En retard</span></div><div class="stat crit"><b>${c('absent')}</b><span>Absents</span></div><div class="stat info"><b>${c('break')}</b><span>Pause</span></div><div class="stat"><b>${c('off')}</b><span>Repos</span></div></div>
   <div class="card"><div class="tw"><table class="tbl"><thead><tr><th>Nom</th><th>Poste</th><th>Shift</th><th>Arrivée</th><th>Statut</th><th>Activité</th></tr></thead><tbody>
-  ${S.staff.map(s=>{const g=s.role==='guide'?guideState(s.name):null;const L=lbl[s.status];return`<tr><td><b>${esc(s.name)}</b></td><td>${roleN[s.role]}</td><td>${s.shift}</td><td>${s.in||'—'}</td><td>${staffRole()?`<select style="width:auto;padding:5px 8px" onchange="setStaffStatus(${S.staff.indexOf(s)},this.value)" aria-label="Statut">${Object.entries(lbl).map(([k,[l]])=>`<option value="${k}" ${s.status===k?'selected':''}>${l}</option>`).join('')}</select>${s.late?' <small class="t-warn">+'+s.late+' min</small>':''}`:`<span class="pill p-${L[1]}">${L[0]}${s.late?' +'+s.late+' min':''}</span>`}</td><td>${g?(g.k==='riding'?`<span class="t-info">En sortie · ${g.txt}</span>`:esc(g.txt)):'—'}</td></tr>`}).join('')}
+  ${S.staff.map(s=>{const g=s.role==='guide'?guideState(s.name):null;const L=lbl[s.status];return`<tr class="click" onclick="if(!event.target.closest('select,button,input'))staffDrawer('${esc(s.name)}')"><td><b>${esc(s.name)}</b></td><td>${roleN[s.role]}</td><td>${s.shift}</td><td>${s.in||'—'}</td><td>${staffRole()?`<select style="width:auto;padding:5px 8px" onchange="setStaffStatus(${S.staff.indexOf(s)},this.value)" aria-label="Statut">${Object.entries(lbl).map(([k,[l]])=>`<option value="${k}" ${s.status===k?'selected':''}>${l}</option>`).join('')}</select>${s.late?' <small class="t-warn">+'+s.late+' min</small>':''}`:`<span class="pill p-${L[1]}">${L[0]}${s.late?' +'+s.late+' min':''}</span>`}</td><td>${g?(g.k==='riding'?`<span class="t-info">En sortie · ${g.txt}</span>`:esc(g.txt)):'—'}</td></tr>`}).join('')}
   </tbody></table></div></div>`;
 };
 VIEWS.finance=()=>{
@@ -914,9 +926,21 @@ function refundModal(id){const b=bk(id),p=calc(b).paid;modal(mh('Remboursement',
 function machineModal(id){const v=veh(id),l=svcLeft(v),rb=ridingBy(v),rs=reservedBy(v);
   modal(mh(v.id,ACT[v.model].name)+`<div class="sb"><span class="pill p-${vStatusCls(v)}" style="align-self:flex-start">${vStatusTxt(v)}${rb?' · retour '+hm(rb.endMin):''}${rs&&v.status==='available'?' · réservé '+rs.time:''}</span>
   <div class="g g2"><div class="stat"><span>Heures moteur</span><b>${v.hours.toFixed(1)}</b></div><div class="stat"><span>Sorties</span><b>${v.rides}</b></div><div class="stat"><span>Revenu</span><b>${aed(v.rev)}</b></div><div class="stat"><span>Rev./heure</span><b>${aed(v.rev/v.hours)}</b></div><div class="stat warn"><span>Maintenance</span><b>${aed(v.maint)}</b></div><div class="stat crit"><span>Dommages</span><b>${aed(v.dmg)}</b></div></div>
-  <div class="card flat"><h3>Prochain service</h3><div class="line"><span>${esc(v.svcType)} à</span><b>${v.svcAt.toFixed(0)} h</b></div><div class="line"><span>Restant</span><b class="${l<0?'t-crit':l<5?'t-warn':'t-ok'}">${l<0?'Dépassé '+(-l)+' h':l+' h'}</b></div></div>
+  <div class="card flat"><h3>Prochain service</h3><div class="line"><span>${esc(v.svcType)} à</span><b>${v.svcAt.toFixed(0)} h</b></div><div class="line"><span>Restant</span><b class="${l<0?'t-crit':l<5?'t-warn':'t-ok'}">${l<0?'Dépassé '+(-l)+' h':l+' h'}</b></div>
+   ${['owner','manager','mechanic'].includes(S.role)?`<div class="g g2" style="margin-top:8px"><label class="fld"><span>Nouvelle échéance (h moteur)</span><input id="msvc" type="number" step="1" value="${v.svcAt.toFixed(0)}"></label><label class="fld"><span>Justification</span><input id="msvcwhy" placeholder="Ex. contrôle avancé, pièce commandée"></label></div><button class="btn sm" style="align-self:flex-start" onclick="moveService('${id}')">Modifier l'échéance</button>`:''}</div>
   ${S.maintLog.filter(m=>m.v===id).length||S.incidents.filter(i=>i.v===id).length?`<div class="grp">Aujourd'hui</div>${[...S.maintLog.filter(m=>m.v===id).map(m=>`${m.at} · ${m.type} · ${aed(m.total)}`),...S.incidents.filter(i=>i.v===id).map(i=>`${i.at} · Incident ${i.type} · ${aed(i.cost)}`)].map(t=>`<div class="muted small">${esc(t)}</div>`).join('')}`:''}
-  </div><div class="sf"><button class="btn exc" onclick="if(this.dataset.sure){removeVehicle('${id}')}else{this.dataset.sure=1;this.textContent='Confirmer le retrait'}">Retirer de la flotte</button><button class="btn" onclick="incidentModal(null,'${id}')">Incident</button><button class="btn pri" onclick="maintModal('${id}')">Maintenance</button></div>`,{drawer:true})}
+  </div><div class="sf"><button class="btn exc" onclick="if(this.dataset.sure){removeVehicle('${id}')}else{this.dataset.sure=1;this.textContent='Confirmer le retrait'}">Retirer de la flotte</button><button class="btn" onclick="blockMachine('${id}')">${['maintenance','repair'].includes(v.status)?'Remettre en service':'Bloquer la machine'}</button><button class="btn" onclick="incidentModal(null,'${id}')">Incident</button><button class="btn pri" onclick="maintModal('${id}')">Maintenance</button></div>`,{drawer:true})}
+function moveService(id){const v=veh(id),nv=+$('#msvc').value,why=($('#msvcwhy').value||'').trim();
+  if(!(nv>0))return toast('Indique une échéance en heures moteur');
+  if(nv===+v.svcAt.toFixed(0))return toast('L\'échéance est déjà à '+nv+' h');
+  if(!why)return toast('Indique la justification du changement d\'échéance');
+  S.maintLog.unshift({v:id,type:'Échéance de service : '+v.svcAt.toFixed(0)+' h → '+nv+' h',mech:ROLES[S.role].name,at:hm(now()),parts:why,total:0});
+  v.svcAt=nv;render();toast('Échéance de service mise à jour');machineModal(id)}
+function blockMachine(id){const v=veh(id);if(v.status==='riding')return toast(id+' est en sortie : impossible de la bloquer maintenant');
+  const blocked=['maintenance','repair'].includes(v.status);
+  v.status=blocked?'available':'maintenance';
+  S.maintLog.unshift({v:id,type:blocked?'Machine remise en service':'Machine bloquée (indisponible aux bookings)',mech:ROLES[S.role].name,at:hm(now()),parts:'',total:0});
+  render();toast(id+(blocked?' remise en service':' bloquée'));machineModal(id)}
 const PART_PRICE={'Courroie':680,'Filtre à huile':85,'Bras avant':1450,'Plaquettes de frein':220,'Huile moteur (L)':55,'Graisse':45,'Filtre à air':120};
 function maintModal(id){const v=veh(id);if(v.status==='riding'){toast(id+' est en sortie, maintenance à son retour');return}
   S._parts=v.svcType==='Courroie'?[['Courroie',1]]:v.svcType==='Freins'?[['Plaquettes de frein',2]]:[['Filtre à huile',1],['Huile moteur (L)',4],['Graisse',1]];
@@ -1335,6 +1359,29 @@ function removeVehicle(id){if(S.bookings.some(b=>['up','riding'].includes(b.stat
 function staffModal(){modal(mh('Ajouter un membre de l\'équipe')+`<div class="sb"><label class="fld"><span>Nom</span><input id="nsn"></label><div class="g g2"><label class="fld"><span>Poste</span><select id="nsr"><option value="guide">Guide</option><option value="reception">Réception</option><option value="mechanic">Mécanicien</option><option value="manager">Manager</option><option value="coffee">Wild Coffee</option></select></label><label class="fld"><span>Horaires</span><input id="nss" placeholder="08-20" value="08-20"></label></div><p class="small muted" style="margin:0">Pour qu'il se connecte à l'appli, crée aussi son compte (guide de mise en ligne, étape 2).</p></div><div class="sf"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn pri" onclick="addStaff()">Ajouter</button></div>`)}
 function addStaff(){const n=$('#nsn').value.trim();if(!n)return toast('Indique un nom');S.staff.push({_id:uid(),name:n,role:$('#nsr').value,shift:$('#nss').value.trim()||'—',status:'notstarted',in:'',day:TODAY});closeModal();render();toast('Membre ajouté')}
 function setStaffStatus(i,v){const s=S.staff[i];s.status=v;s.day=TODAY;if((v==='present'||v==='late')&&!s.in)s.in=hm(now());render()}
+/* Fiche employé : pointage, correction, justification de retard (journalisées) */
+function staffDrawer(name){const s=S.staff.find(x=>x.name===name);if(!s)return;const i=S.staff.indexOf(s);
+  const RN={guide:'Guide',reception:'Réception',mechanic:'Mécanicien',manager:'Manager',coffee:'Wild Coffee'};
+  const SL={present:'Présent',late:'En retard',break:'Pause',off:'Repos',absent:'Absent',notstarted:'Pas pointé'};
+  const g=s.role==='guide'?guideState(s.name):null;
+  modal(mh(esc(s.name),(RN[s.role]||s.role)+' · shift '+esc(s.shift))+`<div class="sb">
+   ${g?`<div class="line"><span class="muted">Activité</span><b>${g.k==='riding'?'En sortie · '+esc(g.txt):esc(g.txt)}</b></div>`:''}
+   <div class="g g2">
+    <label class="fld"><span>Arrivée pointée</span><input type="time" value="${/^\d\d:\d\d$/.test(s.in||'')?s.in:''}" onchange="fixPunch(${i},this.value)"></label>
+    <label class="fld"><span>Statut</span><select onchange="setStaffStatus(${i},this.value);staffDrawer('${esc(s.name)}')">${Object.entries(SL).map(([k,l])=>`<option value="${k}" ${s.status===k?'selected':''}>${l}</option>`).join('')}</select></label></div>
+   ${s.late>0?`<div class="note ${s.justif?'ok':'bad'}">${s.late} min de retard sur le shift ${esc(s.shift)}${s.justif?' · justifié : '+esc(s.justif):''}</div>`:'<div class="note ok">Aucun retard aujourd’hui</div>'}
+   <label class="fld"><span>Justifier le retard (retire l'alerte)</span><input value="${esc(s.justif||'')}" placeholder="Ex. circulation, rendez-vous médical" onchange="justifyLate(${i},this.value)"></label>
+   ${(s.log||[]).length?`<div class="grp">Journal</div>${s.log.slice().reverse().map(l=>`<div class="small muted">${esc(l.t)} · ${esc(l.x)}</div>`).join('')}`:''}
+  </div><div class="sf"><button class="btn" onclick="closeModal();go('staff')">Tout le staff</button><button class="btn pri" onclick="closeModal()">Fermer</button></div>`,{drawer:true});
+}
+function fixPunch(i,v){const s=S.staff[i];if(!/^\d\d:\d\d$/.test(v||''))return;const old=s.in||'—';s.in=v;s.day=TODAY;
+  const st=toMin(String(s.shift).split('-')[0]+':00');s.late=isNaN(st)?0:Math.max(0,toMin(v)-st);
+  if(['present','late','notstarted'].includes(s.status))s.status=s.late>5?'late':'present';
+  (s.log=s.log||[]).push({t:hm(now()),x:'Pointage corrigé : '+old+' → '+v+' par '+ROLES[S.role].name});
+  toast('Pointage corrigé');render();staffDrawer(s.name)}
+function justifyLate(i,v){const s=S.staff[i];s.justif=String(v||'').trim();
+  (s.log=s.log||[]).push({t:hm(now()),x:s.justif?'Retard justifié par '+ROLES[S.role].name+' : '+s.justif:'Justification retirée par '+ROLES[S.role].name});
+  toast(s.justif?'Retard justifié':'Justification retirée');render();staffDrawer(s.name)}
 function punchIn(s){const st=toMin(String(s.shift).split('-')[0]+':00');const n=now();s.in=hm(n);s.day=TODAY;s.late=isNaN(st)?0:Math.max(0,n-st);s.status=s.late>5?'late':'present'}
 
 /* ---------- Mode démo : conversations WhatsApp d'exemple ---------- */
