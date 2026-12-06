@@ -408,3 +408,21 @@ button.kpi2:hover,.kpi2.on{border-color:var(--accent)}
 button.card{text-align:left;cursor:pointer;display:block}
 button.card:hover{border-color:var(--accent)}
 button.card.kpi{width:100%}
+
+/* Durée flexible (Nouveau booking) */
+.durbox{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-end}
+.durhm input{width:64px;padding:6px 8px}
+
+/* Suggestions du registre clients (Nouveau booking) */
+.csug{display:flex;flex-direction:column;gap:6px;width:100%}
+.csug-i{display:flex;justify-content:space-between;gap:10px;align-items:baseline;text-align:left;padding:10px 12px;border:1px solid var(--line,#e5ddcc);border-radius:10px;background:var(--surface);color:inherit;font:inherit;cursor:pointer;min-height:44px}
+.csug-i:hover,.csug-i:focus{border-color:var(--accent,#e8600a);outline:none}
+.csug-i small{color:var(--muted,#888);white-space:nowrap}
+@media (max-width:640px){.csug-i{flex-direction:column;gap:2px}.csug-i small{white-space:normal}}
+
+/* Filtres de dates Dashboard / Finance : date complète, champs Début / Fin libellés */
+.perbar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-top:10px}
+.perbar .fld{flex:0 1 190px;min-width:160px}
+.perbar input[type=date]{width:100%;min-width:150px;font-variant-numeric:tabular-nums}
+.perlbl{font-size:13px;color:var(--muted);padding-bottom:10px}
+@media (max-width:640px){.perbar .fld{flex:1 1 100%;min-width:0}.perbar input[type=date]{min-width:0}.perlbl{flex-basis:100%;padding-bottom:0}}

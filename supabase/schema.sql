@@ -63,3 +63,39 @@ create table if not exists public.secrets (
 alter table public.secrets enable row level security;
 revoke all on public.secrets from anon, authenticated;
 grant all on public.secrets to service_role;
+
+-- Droits Direction côté serveur (ajouté le 06/12/2026, voir aussi 2026-12-06-droits-direction.sql)
+create or replace function public.guard_owner_fields() returns trigger
+language plpgsql security definer set search_path = public as
+$$
+declare r text;
+begin
+  if auth.uid() is null then return new; end if;               -- appels serveur (service_role)
+  select role into r from public.staff_users where user_id = auth.uid();
+  if r = 'owner' then return new; end if;
+
+  if new.kind = 'booking'
+     and (new.data -> 'pctOverride') is distinct from (old.data -> 'pctOverride') then
+    raise exception 'Seule la Direction peut modifier la commission d''un booking' using errcode = '42501';
+  end if;
+
+  if new.kind = 'doc' and new.id = 'config'
+     and (new.data -> 'ACT') is distinct from (old.data -> 'ACT') then
+    raise exception 'Seule la Direction peut modifier le catalogue des modèles' using errcode = '42501';
+  end if;
+
+  if new.kind = 'staff' and (
+       (new.data ->> 'name') is distinct from (old.data ->> 'name')
+    or (new.data -> 'fullTime') is distinct from (old.data -> 'fullTime')
+    or (new.data -> 'archived') is distinct from (old.data -> 'archived')) then
+    raise exception 'Seule la Direction peut modifier ou archiver une fiche staff' using errcode = '42501';
+  end if;
+
+  return new;
+end
+$$;
+
+drop trigger if exists guard_owner_fields on public.records;
+create trigger guard_owner_fields
+  before update on public.records
+  for each row execute function public.guard_owner_fields();

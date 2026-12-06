@@ -38,7 +38,17 @@ const ACT={
   KTM:{name:'KTM 450cc · 1 pers.',short:'KTM 450',p:{60:550,120:850},seats:1,rank:3,fleet:'bike',tier:'Manual',gear:true}};
 const TIERS=[['VIP','buggy'],['Best seller','buggy'],['Good deal','buggy'],['Automatic','quad'],['Manual','quad']];
 const INCL={buggy:'Inclus : rafraîchissement, protection, musique, sandboard',quad:'Inclus : rafraîchissement, protection',bike:'Inclus : rafraîchissement, protection'};
-const priceOf=(m,d)=>ACT[m].p[d]??null;
+const priceOf=(m,d)=>{const v=ACT[m]?.p?.[d];return v===''||v==null?null:+v};
+/* Durées : 30 min, 1 h, 2 h ou personnalisée (minutes > 0) */
+const durLbl=m=>{m=Math.round(+m||0);const h=Math.floor(m/60),mi=m%60;return h?h+' h'+(mi?' '+String(mi).padStart(2,'0'):''):mi+' min'};
+/* Recherche sans majuscules ni accents */
+const norm=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+/* Catalogue : modèles actifs (les modèles archivés restent lisibles dans l'historique) */
+const actOn=()=>Object.entries(ACT).filter(([,M])=>!M.off);
+const mName=m=>ACT[m]?.name||m, mShort=m=>ACT[m]?.short||m;
+/* Équipe : les membres archivés gardent leur historique mais sortent des listes du jour */
+const staffOn=()=>S.staff.filter(s=>!s.archived);
+const dmy=d=>d?d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(0,4):'';
 const SIZES=['XS','S','M','L','XL','XXL'],BOOTS=Array.from({length:12},(_,i)=>String(36+i));
 const DEMANDS=['Débutant','Enfant','Siège bébé','Anniversaire','Coucher de soleil dans les dunes','Végétarien','Photos / vidéo'];
 const SAFARI={adult:['Safari adulte',350],vip:['Safari adulte VIP',450],child:['Safari enfant',250],baby:['Safari bébé',0],private:['Safari voiture privée (5 pers.)',1500]};
@@ -236,7 +246,7 @@ function smartOptions(items,date,t,dur,ex){
   if(n)opts.push({kind:'ext',tag:'Alternative',title:hm(t),items:{...items},time:t,ext,wait:0,extra:CFG.ext*n,note:`${Object.values(items).reduce((a,q)=>a+q,0)-n} Wild + ${n} partenaire externe · marge −${aed(CFG.ext*n)}`});
   const alt={...items};let ok=true,diff=0;const subs=[];
   Object.entries(items).forEach(([m,q])=>{if(!q)return;const f=Math.max(0,freeCount(m,date,t,dur,ex));if(f>=q)return;let miss=q-f;alt[m]=f;
-    Object.keys(ACT).filter(o=>o!==m&&ACT[o].seats>=ACT[m].seats&&ACT[o].fleet===ACT[m].fleet&&priceOf(o,dur)!=null)
+    Object.keys(ACT).filter(o=>o!==m&&!ACT[o].off&&ACT[o].seats>=ACT[m].seats&&ACT[o].fleet===ACT[m].fleet&&priceOf(o,dur)!=null)
       .sort((a,b)=>{const ra=ACT[a].rank-ACT[m].rank,rb=ACT[b].rank-ACT[m].rank;return (ra<0)-(rb<0)||Math.abs(ra)-Math.abs(rb)})
       .forEach(o=>{if(miss<=0)return;const take=Math.min(miss,Math.max(0,freeCount(o,date,t,dur,ex)-(alt[o]||0)));if(take){alt[o]=(alt[o]||0)+take;miss-=take;diff+=((priceOf(o,dur)||0)-(priceOf(m,dur)||0))*take;subs.push(take+' × '+ACT[o].short)}});
     if(miss>0)ok=false});
@@ -263,7 +273,7 @@ function alerts(){
   S.vehicles.filter(v=>svcLeft(v)<0).forEach(v=>A.push({lvl:'crit',t:`${v.id} service dépassé`,s:`${Math.abs(svcLeft(v))} h de dépassement`,btn:'Maintenance',fn:`maintModal('${v.id}')`}));
   Object.values(S.agents).map(a=>agentPeriod(a,MONTH)).forEach(r=>{if(r.restWild>500)A.push({lvl:'act',t:`${r.a.name} doit ${aed(r.restWild)} à Wild`,s:monthLbl(MONTH),btn:'Voir',fn:`S.agSel='${r.a.id}';S.agPer='month';S.agMonth=MONTH;go('agents')`});if(r.restAgent>500)A.push({lvl:'act',t:`Wild doit ${aed(r.restAgent)} à ${r.a.name}`,s:monthLbl(MONTH),btn:'Voir',fn:`S.agSel='${r.a.id}';S.agPer='month';S.agMonth=MONTH;go('agents')`})});
   Object.entries(S.stock).forEach(([cat,arr])=>arr.filter(i=>i[1]<=i[2]).forEach(i=>A.push({lvl:'act',t:`Stock ${i[0]} = ${i[1]}`,s:`Minimum ${i[2]} · ${catName(cat)}`,btn:'Commander',fn:`orderItem('${cat}','${esc(i[0])}')`})));
-  S.staff.filter(s=>s.status==='late'&&s.late>0&&!s.justif).forEach(s=>A.push({lvl:'act',t:`${s.name} en retard ${s.late} min`,s:`Shift ${s.shift} · pointé ${s.in||'—'}`,btn:'Ouvrir',fn:`staffDrawer('${esc(s.name)}')`}));
+  staffOn().filter(s=>s.status==='late'&&s.late>0&&!s.justif).forEach(s=>A.push({lvl:'act',t:`${s.name} en retard ${s.late} min`,s:`Shift ${s.shift} · pointé ${s.in||'—'}`,btn:'Ouvrir',fn:`staffDrawer('${esc(s.name)}')`}));
   if(closingToday()&&closingToday().state==='pending')A.push({lvl:'act',t:'Clôture de caisse à valider',s:'Écart '+aed(closingToday().diff),btn:'Valider',fn:`go('finance')`});
   S.services.filter(x=>x.date===addDays(TODAY,1)||x.date===addDays(TODAY,2)).forEach(x=>A.push({lvl:'info',t:`${STORAGE_SERVICES[x.service]} le ${fmtD(x.date)}`,s:`${client(x.phone).name} · ${x.time}`}));
   S.vehicles.filter(v=>svcLeft(v)>=0&&svcLeft(v)<5).forEach(v=>A.push({lvl:'info',t:`${v.id} service dans ${svcLeft(v)} h`,s:v.svcType,btn:'Ouvrir',fn:`machineModal('${v.id}')`}));
@@ -284,11 +294,11 @@ function finRangeOf(){const P=S.finPer||{k:'today'};const t=TODAY;
   const monday=d=>{const dow=(new Date(d+'T12:00:00Z').getUTCDay()+6)%7;return addDays(d,-dow)};
   switch(P.k){
     case 'yesterday':{const d=addDays(t,-1);return{from:d,to:d,label:'hier · '+fmtLong(d)}}
-    case 'date':{const d=P.date||t;return{from:d,to:d,label:d===t?"aujourd'hui · "+fmtLong(d):fmtLong(d)}}
+    case 'date':{const d=P.date||t;return{from:d,to:d,label:(d===t?"aujourd'hui · ":'')+dmy(d)}}
     case 'week':return{from:monday(t),to:t,label:'cette semaine (depuis lundi '+fmtD(monday(t))+')'}
     case 'month':return{from:MONTH+'-01',to:t,label:monthLbl(MONTH)+" (jusqu'à aujourd'hui)"}
     case 'prevmonth':{const end=addDays(MONTH+'-01',-1),pm=end.slice(0,7);return{from:pm+'-01',to:end,label:monthLbl(pm)}}
-    case 'custom':{let f=P.from||t,o=P.to||t;if(f>o)[f,o]=[o,f];return{from:f,to:o,label:'du '+fmtD(f)+' au '+fmtD(o)}}
+    case 'custom':{let f=P.from||t,o=P.to||t;if(f>o)[f,o]=[o,f];return{from:f,to:o,label:'du '+dmy(f)+' au '+dmy(o)+' inclus'}}
     default:return{from:t,to:t,label:"aujourd'hui · "+fmtLong(t)}
   }}
 /* Agrégat sur une période : ventes par date de prestation, encaissements par date réelle de paiement (jamais de double compte).
@@ -306,8 +316,13 @@ function finAgg(from,to){
 function finBar(){const P=S.finPer;
   const chip=(k,l)=>`<button class="chip ${P.k===k?'on':''}" onclick="S.finPer.k='${k}';render()">${l}</button>`;
   return `<div class="card bkbar"><div class="chips">${chip('today',"Aujourd'hui")}${chip('yesterday','Hier')}${chip('week','Cette semaine')}${chip('month','Ce mois')}${chip('prevmonth','Mois précédent')}${chip('date','Date précise')}${chip('custom','Période personnalisée')}</div>
-   ${P.k==='date'?`<div class="datebar"><input type="date" value="${P.date||TODAY}" max="${TODAY}" onchange="S.finPer.date=this.value||TODAY;render()" aria-label="Date"></div>`:''}
-   ${P.k==='custom'?`<div class="datebar"><input type="date" value="${P.from}" onchange="S.finPer.from=this.value||TODAY;render()" aria-label="Début"><span class="muted">→</span><input type="date" value="${P.to}" onchange="S.finPer.to=this.value||TODAY;render()" aria-label="Fin"></div>`:''}</div>`}
+   ${P.k==='date'?`<div class="perbar"><label class="fld"><span>Date</span><input type="date" lang="fr" value="${P.date||TODAY}" onchange="setPer('date',this.value)" aria-label="Date"></label><span class="perlbl">${dmy(P.date||TODAY)}</span></div>`:''}
+   ${P.k==='custom'?`<div class="perbar"><label class="fld"><span>Début</span><input type="date" lang="fr" value="${P.from}" max="${P.to}" onchange="setPer('from',this.value)" aria-label="Début de la période"></label><label class="fld"><span>Fin</span><input type="date" lang="fr" value="${P.to}" min="${P.from}" onchange="setPer('to',this.value)" aria-label="Fin de la période"></label><span class="perlbl">Du ${dmy(P.from)} au ${dmy(P.to)} inclus · heure de Dubaï</span></div>`:''}</div>`}
+/* Filtre de dates : jamais de fin antérieure au début */
+function setPer(k,v){const P=S.finPer;if(!/^\d{4}-\d{2}-\d{2}$/.test(v||'')){render();return}
+  if(k==='from'&&v>P.to){toast('Le début ne peut pas être après la fin ('+dmy(P.to)+')');render();return}
+  if(k==='to'&&v<P.from){toast('La fin ne peut pas être avant le début ('+dmy(P.from)+')');render();return}
+  P[k]=v;render()}
 const finGoBookings=(from,to,f)=>{S.bkQ='';if(from===to){S.bkDay=from;S.bkF=f||'all'}else{S.bkF=f||'all'}go(from===to?'booking':'finance')};
 function liveCounts(){const n=now(),up=todayB().filter(b=>b.status==='up');
   return{waiting:up.filter(b=>!b.arrivedAt&&toMin(b.time)-n<=60).length,ready:up.filter(b=>b.arrivedAt&&!blockers(b).length).length,riding:todayB().filter(b=>b.status==='riding').length,returns:todayB().filter(b=>b.status==='riding'&&b.endMin-n<=30).length}}
@@ -327,7 +342,7 @@ const ROLES={
   reception:{name:'Sara',title:'Réception',nav:['booking','whatsapp','clients','storage','actions','|','tv'],bottom:['booking','clients','storage','actions','tv']},
   guide:{name:'Calvin',title:'Guide',nav:['guide'],bottom:['guide']},
   mechanic:{name:'Rafiq',title:'Mécanicien',nav:['maintenance','fleet','stock','actions'],bottom:['maintenance','fleet','stock','actions']}};
-function setRole(r){if(!STORE.demo&&STORE.profile.role!=='owner')return;S.role=r;S.guideName=r==='guide'?(STORE.demo?'Calvin':(S.staff.find(x=>x.role==='guide')?.name||'')):S.guideName;S.guideTab='home';$('#role').value=r;go(ROLES[r].nav[0])}
+function setRole(r){if(!STORE.demo&&STORE.profile.role!=='owner')return;S.role=r;S.guideName=r==='guide'?(STORE.demo?'Calvin':(staffOn().find(x=>x.role==='guide')?.name||'')):S.guideName;S.guideTab='home';$('#role').value=r;go(ROLES[r].nav[0])}
 function go(v){if(v==='tv'){openTV();return}if(!ROLES[S.role].nav.includes(v)&&v!=='new'){v=ROLES[S.role].nav[0]}S.view=v;closeModal();$('#side').classList.remove('open');try{if(location.hash!=='#'+v)history.replaceState(null,'','#'+v)}catch(e){}render();window.scrollTo(0,0)}
 function toggleSide(){$('#side').classList.toggle('open')}
 const staffRole=()=>['owner','manager','reception'].includes(S.role);
@@ -362,7 +377,7 @@ VIEWS.dashboard=()=>{
   const own=S.role==='owner',tab=own?S.dashTab:'ops',R_=ROLES[S.role],L=liveCounts(),al=alerts();
   const R=finRangeOf(),F=finAgg(R.from,R.to),oneDay=R.from===R.to;
   const head=`<div class="ph"><div><h1>Bonjour ${R_.name}</h1><p>${fmtLong(TODAY)} · <span data-clock>${hm(now())}</span> · base Al Badayer</p></div>${own?`<div class="tabs"><button class="${tab==='owner'?'on':''}" onclick="S.dashTab='owner';render()">Direction</button><button class="${tab==='ops'?'on':''}" onclick="S.dashTab='ops';render()">Opérationnel</button></div>`:''}</div>`+(['owner','manager'].includes(S.role)?finBar():'');
-  const st={p:S.staff.filter(s=>['present','late'].includes(s.status)).length,l:S.staff.filter(s=>s.status==='late').length,b:S.staff.filter(s=>s.status==='break').length,o:S.staff.filter(s=>s.status==='off').length};
+  const st={p:staffOn().filter(s=>['present','late'].includes(s.status)).length,l:staffOn().filter(s=>s.status==='late').length,b:staffOn().filter(s=>s.status==='break').length,o:S.staff.filter(s=>s.status==='off').length};
   if(tab==='owner'){
     let days,chartTitle;
     if(oneDay){days=[...Array(14)].map((_,i)=>addDays(R.to,i-13));chartTitle='Ventes des 14 derniers jours'}
@@ -414,7 +429,7 @@ const waUrl=(p,t)=>'https://wa.me/'+digits(p)+'?text='+encodeURIComponent(t);
 const relanceMsg=b=>'Bonjour '+b.client+', ici Wild Adventures. Votre activité ('+svcLabel(b)+') était prévue à '+b.time+'. Êtes-vous en route ? Nous vous attendons à Al Badayer.';
 const reviewMsg=b=>'Bonjour '+b.client+", merci d'avoir choisi Wild Adventures ! Si vous avez apprécié votre sortie, un petit avis Google nous aiderait beaucoup.";
 function chipsHtml(b){
-  const fl=fleetItems(b).map(([m,q])=>`<span class="ci cm">${esc(ACT[m].short)}${q>1?' ×'+q:''} · ${b.dur===120?'2h':'1h'}<i>${aed(unitOf(b,m)*q)}</i></span>`);
+  const fl=fleetItems(b).map(([m,q])=>`<span class="ci cm">${esc(ACT[m].short)}${q>1?' ×'+q:''} · ${durLbl(b.dur)}<i>${aed(unitOf(b,m)*q)}</i></span>`);
   const sf=Object.entries(b.safari).filter(([,q])=>q).map(([k,q])=>`<span class="ci cm">${esc(SAFARI[k][0])} ×${q}<i>${aed(sPrice(b,k)*q)}</i></span>`);
   return `<div class="cline">${fl.join('')}${sf.join('')}${b.options.map(k=>`<span class="ci co">+ ${esc(OPTIONS[k][0])}<i>${aed(oPrice(b,k))}</i></span>`).join('')}${b.demands.map(d=>`<span class="ci cd">★ ${esc(demText(d))}</span>`).join('')}${gearLines(b).map(g=>`<span class="ci cg">${esc(g)}</span>`).join('')}</div>`;
 }
@@ -739,15 +754,15 @@ function svcPay(id){const x=S.services.find(s=>s.id===id);x.paid=true;x.paidAt=T
 VIEWS.fleet=()=>{
   const f=S.fleetF||'all';const list=S.vehicles.filter(v=>f==='all'||v.model===f);
   return `<div class="ph"><div><h1>Flotte</h1><p>${S.vehicles.length} machines Wild · ${S.vehicles.filter(v=>v.status==='available').length} disponibles. Les machines des clients storage sont dans Storage.</p></div>
-  <div class="acts"><button class="btn" onclick="vehicleModal()">${ic('plus')}Machine</button><select style="width:auto" onchange="S.fleetF=this.value;render()"><option value="all">Tous les modèles</option>${Object.entries(ACT).map(([k,m])=>`<option value="${k}" ${f===k?'selected':''}>${m.name}</option>`).join('')}</select></div></div>
+  <div class="acts"><button class="btn" onclick="vehicleModal()">${ic('plus')}Machine</button>${S.role==='owner'?`<button class="btn" onclick="modelsModal()">Modèles</button>`:''}<select style="width:auto" onchange="S.fleetF=this.value;render()"><option value="all">Tous les modèles</option>${Object.entries(ACT).filter(([k,m])=>!m.off||S.vehicles.some(v=>v.model===k)).map(([k,m])=>`<option value="${k}" ${f===k?'selected':''}>${esc(m.name)}${m.off?' (archivé)':''}</option>`).join('')}</select></div></div>
   <div class="card"><div class="tw"><table class="tbl"><thead><tr><th>ID</th><th>Modèle</th><th class="num">Heures</th><th>Statut</th><th>Prochain service</th><th class="num">Revenu</th><th class="num">Rev./heure</th></tr></thead><tbody>
-  ${list.map(v=>{const l=svcLeft(v),r=reservedBy(v),rb=ridingBy(v);return`<tr class="click" onclick="machineModal('${v.id}')"><td class="tm">${v.id}</td><td>${ACT[v.model].name}</td><td class="num">${v.hours.toFixed(1)}</td><td><span class="pill p-${vStatusCls(v)}">${vStatusTxt(v)}</span>${r&&v.status==='available'?` <small class="muted">rés. ${r.time}</small>`:''}${rb?` <small class="muted">retour ${hm(rb.endMin)}</small>`:''}</td><td class="${l<0?'t-crit':l<5?'t-warn':''}">${v.status==='repair'?'—':l<0?'Dépassé '+(-l)+' h':l+' h'}</td><td class="num">${aed(v.rev)}</td><td class="num">${aed(v.rev/v.hours)}</td></tr>`}).join('')}
+  ${list.map(v=>{const l=svcLeft(v),r=reservedBy(v),rb=ridingBy(v);return`<tr class="click" onclick="machineModal('${v.id}')"><td class="tm">${v.id}</td><td>${esc(mName(v.model))}${ACT[v.model]?.off?' <small class="muted">(modèle archivé)</small>':''}</td><td class="num">${v.hours.toFixed(1)}</td><td><span class="pill p-${vStatusCls(v)}">${vStatusTxt(v)}</span>${r&&v.status==='available'?` <small class="muted">rés. ${r.time}</small>`:''}${rb?` <small class="muted">retour ${hm(rb.endMin)}</small>`:''}</td><td class="${l<0?'t-crit':l<5?'t-warn':''}">${v.status==='repair'?'—':l<0?'Dépassé '+(-l)+' h':l+' h'}</td><td class="num">${aed(v.rev)}</td><td class="num">${aed(v.rev/v.hours)}</td></tr>`}).join('')}
   </tbody></table></div></div>`;
 };
 VIEWS.maintenance=()=>{
   const od=S.vehicles.filter(v=>svcLeft(v)<0||v.status==='repair'),ds=S.vehicles.filter(v=>svcLeft(v)>=0&&svcLeft(v)<5&&v.status!=='repair');
   const inM=S.vehicles.filter(v=>v.status==='maintenance');
-  const item=v=>`<div class="row"><div class="sev ${svcLeft(v)<0||v.status==='repair'?'crit':'act'}"></div><div class="grow"><b>${v.id} · ${ACT[v.model].short}</b><small>${v.status==='repair'?'En réparation':v.svcType+' · '+(svcLeft(v)<0?'dépassé de '+(-svcLeft(v))+' h':svcLeft(v)+' h restantes')}</small></div><button class="btn pri sm" onclick="maintModal('${v.id}')">${v.status==='maintenance'||v.status==='repair'?'Terminer':'Démarrer'}</button></div>`;
+  const item=v=>`<div class="row"><div class="sev ${svcLeft(v)<0||v.status==='repair'?'crit':'act'}"></div><div class="grow"><b>${v.id} · ${esc(mShort(v.model))}</b><small>${v.status==='repair'?'En réparation':v.svcType+' · '+(svcLeft(v)<0?'dépassé de '+(-svcLeft(v))+' h':svcLeft(v)+' h restantes')}</small></div><button class="btn pri sm" onclick="maintModal('${v.id}')">${v.status==='maintenance'||v.status==='repair'?'Terminer':'Démarrer'}</button></div>`;
   return `<div class="ph"><div><h1>Maintenance</h1><p>Basée sur les heures moteur · les pièces utilisées sortent du stock</p></div><button class="btn" onclick="go('stock')">${ic('box')}Stock</button></div>
   <div class="strip" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="stat crit"><b>${od.length}</b><span>Dépassé / panne</span></div><div class="stat warn"><b>${ds.length}</b><span>Bientôt dû</span></div><div class="stat ok"><b>${S.vehicles.length-od.length-ds.length}</b><span>OK</span></div></div>
   <div class="g g2">
@@ -765,14 +780,15 @@ VIEWS.stock=()=>{
   </tbody></table></div></div>`;
 };
 VIEWS.staff=()=>{
-  const c=k=>S.staff.filter(s=>s.status===k).length;
+  const c=k=>staffOn().filter(s=>s.status===k).length;const arch=S.staff.filter(s=>s.archived);
   const lbl={present:['Présent','ok'],late:['En retard','warn'],break:['Pause','info'],off:['Repos','grey'],absent:['Absent','crit'],notstarted:['Pas pointé','grey']};
   const roleN={guide:'Guide',reception:'Réception',mechanic:'Mécanicien',manager:'Manager',coffee:'Wild Coffee'};
   return `<div class="ph"><div><h1>Staff aujourd'hui</h1><p>Pointage et disponibilité · chacun pointe depuis l'App Guide, ou la réception change le statut ici</p></div>${['owner','manager'].includes(S.role)?`<button class="btn" onclick="staffModal()">${ic('plus')}Membre</button>`:''}</div>
   <div class="g g5"><div class="stat ok"><b>${c('present')}</b><span>Présents</span></div><div class="stat warn"><b>${c('late')}</b><span>En retard</span></div><div class="stat crit"><b>${c('absent')}</b><span>Absents</span></div><div class="stat info"><b>${c('break')}</b><span>Pause</span></div><div class="stat"><b>${c('off')}</b><span>Repos</span></div></div>
   <div class="card"><div class="tw"><table class="tbl"><thead><tr><th>Nom</th><th>Poste</th><th>Shift</th><th>Arrivée</th><th>Statut</th><th>Activité</th></tr></thead><tbody>
-  ${S.staff.map(s=>{const g=s.role==='guide'?guideState(s.name):null;const L=lbl[s.status];return`<tr class="click" onclick="if(!event.target.closest('select,button,input'))staffDrawer('${esc(s.name)}')"><td><b>${esc(s.name)}</b></td><td>${roleN[s.role]}</td><td>${s.shift}</td><td>${s.in||'—'}</td><td>${staffRole()?`<select style="width:auto;padding:5px 8px" onchange="setStaffStatus(${S.staff.indexOf(s)},this.value)" aria-label="Statut">${Object.entries(lbl).map(([k,[l]])=>`<option value="${k}" ${s.status===k?'selected':''}>${l}</option>`).join('')}</select>${s.late?' <small class="t-warn">+'+s.late+' min</small>':''}`:`<span class="pill p-${L[1]}">${L[0]}${s.late?' +'+s.late+' min':''}</span>`}</td><td>${g?(g.k==='riding'?`<span class="t-info">En sortie · ${g.txt}</span>`:esc(g.txt)):'—'}</td></tr>`}).join('')}
-  </tbody></table></div></div>`;
+  ${staffOn().map(s=>{const g=s.role==='guide'?guideState(s.name):null;const L=lbl[s.status];return`<tr class="click" onclick="if(!event.target.closest('select,button,input'))staffDrawer('${esc(s.name)}')"><td><b>${esc(s.name)}</b>${s.fullTime?' <span class="pill p-info" style="font-size:10.5px">Full time</span>':''}</td><td>${roleN[s.role]}</td><td>${s.shift}</td><td>${s.in||'—'}</td><td>${staffRole()?`<select style="width:auto;padding:5px 8px" onchange="setStaffStatus(${S.staff.indexOf(s)},this.value)" aria-label="Statut">${Object.entries(lbl).map(([k,[l]])=>`<option value="${k}" ${s.status===k?'selected':''}>${l}</option>`).join('')}</select>${s.late?' <small class="t-warn">+'+s.late+' min</small>':''}`:`<span class="pill p-${L[1]}">${L[0]}${s.late?' +'+s.late+' min':''}</span>`}</td><td>${g?(g.k==='riding'?`<span class="t-info">En sortie · ${g.txt}</span>`:esc(g.txt)):'—'}</td></tr>`}).join('')}
+  </tbody></table></div></div>
+  ${arch.length?`<div class="card"><h3>Archivés (${arch.length}) <button class="btn sm" onclick="S.staffArch=!S.staffArch;render()">${S.staffArch?'Masquer':'Afficher'}</button></h3>${S.staffArch?arch.map(s=>`<div class="row" style="cursor:pointer" onclick="staffDrawer('${esc(s.name)}')"><div class="grow"><b>${esc(s.name)}</b><small>${roleN[s.role]||s.role} · archivé le ${dmy(s.archivedAt)} · historique conservé</small></div><span class="pill p-grey">Archivé</span></div>`).join(''):''}</div>`:''}`;
 };
 VIEWS.finance=()=>{
   const R=finRangeOf(),F=finAgg(R.from,R.to),oneDay=R.from===R.to,isTod=oneDay&&R.from===TODAY;
@@ -831,7 +847,7 @@ VIEWS.actions=()=>{
 };
 VIEWS.settings=()=>`<div class="ph"><div><h1>Réglages</h1><p>Tarifs, options, storage et règles. Modifier un prix ne change pas les bookings déjà saisis.</p></div></div>
   <div class="g g2">
-   <div class="card"><h3>Activités (commissionnables)</h3>${Object.entries(ACT).map(([k,m])=>`<div class="row"><div class="grow"><b>${m.name}</b><small>${m.tier} · ${S.vehicles.filter(v=>v.model===k).length} machine(s)</small></div><label class="cbox" style="padding:6px 8px;flex:none"><input type="checkbox" ${m.gear?'checked':''} onchange="ACT['${k}'].gear=this.checked;toast('Équipement mis à jour')"><span class="small">Tailles</span></label><label class="pb"><i>1H</i><input type="number" style="width:84px" value="${m.p[60]}" onchange="ACT['${k}'].p[60]=+this.value||0;toast('Prix mis à jour')"></label><label class="pb"><i>2H</i><input type="number" style="width:84px" value="${m.p[120]}" onchange="ACT['${k}'].p[120]=+this.value||0;toast('Prix mis à jour')"></label></div>`).join('')}
+   <div class="card"><h3>Activités (commissionnables) <button class="btn sm" onclick="modelsModal()">Gérer les modèles</button></h3><p class="small muted" style="margin:0">Prix laissé vide = pas de tarif pour cette durée : un prix manuel sera demandé au booking.</p>${Object.entries(ACT).filter(([,m])=>!m.off).map(([k,m])=>`<div class="row"><div class="grow"><b>${esc(m.name)}</b><small>${esc(m.tier)} · ${S.vehicles.filter(v=>v.model===k).length} machine(s)</small></div><label class="cbox" style="padding:6px 8px;flex:none"><input type="checkbox" ${m.gear?'checked':''} onchange="ACT['${k}'].gear=this.checked;toast('Équipement mis à jour')"><span class="small">Tailles</span></label>${[[30,'30M'],[60,'1H'],[120,'2H']].map(([d,l])=>`<label class="pb"><i>${l}</i><input type="number" min="0" style="width:84px" value="${m.p?.[d]??''}" placeholder="—" onchange="setModelPrice('${k}',${d},this.value)"></label>`).join('')}</div>`).join('')}
     ${Object.entries(SAFARI).map(([k,s])=>`<div class="row"><div class="grow"><b>${s[0]}</b></div><input type="number" style="width:110px" value="${s[1]}" onchange="SAFARI['${k}'][1]=+this.value||0;toast('Prix mis à jour')"></div>`).join('')}</div>
    <div class="g">
     ${autoSettingsHtml()}
@@ -849,7 +865,7 @@ VIEWS.settings=()=>`<div class="ph"><div><h1>Réglages</h1><p>Tarifs, options, s
 /* ---------- App Guide (mobile, sans données financières) ---------- */
 VIEWS.guide=()=>{
   const g=S.guideName,st=S.staff.find(s=>s.name===g),t=S.guideTab;
-  if(!st)return `<div class="ph"><div><h1>App Guide</h1></div></div><div class="empty">${S.staff.some(s=>s.role==='guide')?'Choisis un guide':'Ajoute d\'abord les guides dans l\'onglet Staff'}${S.role!=='guide'&&S.staff.some(s=>s.role==='guide')?` : <select style="width:auto" onchange="S.guideName=this.value;render()"><option></option>${S.staff.filter(s=>s.role==='guide').map(s=>`<option>${esc(s.name)}</option>`).join('')}</select>`:'. Ton nom doit être identique dans Staff et dans ton compte.'}</div>`;
+  if(!st)return `<div class="ph"><div><h1>App Guide</h1></div></div><div class="empty">${staffOn().some(s=>s.role==='guide')?'Choisis un guide':'Ajoute d\'abord les guides dans l\'onglet Staff'}${S.role!=='guide'&&staffOn().some(s=>s.role==='guide')?` : <select style="width:auto" onchange="S.guideName=this.value;render()"><option></option>${staffOn().filter(s=>s.role==='guide').map(s=>`<option>${esc(s.name)}</option>`).join('')}</select>`:'. Ton nom doit être identique dans Staff et dans ton compte.'}</div>`;
   const myB=todayB().filter(b=>b.guide===g&&['up','riding'].includes(b.status)).sort((a,b)=>bStart(a)-bStart(b));
   const cur=myB.find(b=>b.status==='riding')||myB[0];const tasks=S.tasks.filter(x=>x.who===g);
   const stTxt={present:'Pointé à '+st.in,late:'Pointé à '+st.in+' (retard)',break:"En pause jusqu'à "+(st.until||''),off:'Pointé sorti',absent:'Absent',notstarted:'Pas encore pointé'}[st.status];
@@ -869,7 +885,7 @@ VIEWS.guide=()=>{
   if(t==='alerts'){const late=myB.filter(b=>b.status==='riding'&&now()>b.endMin);const svc=S.vehicles.filter(v=>myB.some(b=>b.vehicles.includes(v.id))&&svcLeft(v)<5);body=`<div class="card"><h3>Mes alertes</h3>${late.map(b=>`<div class="row"><div class="sev crit"></div><div class="grow"><b>Retour en retard</b><small>${esc(b.client)} · prévu ${hm(b.endMin)}</small></div></div>`).join('')}${svc.map(v=>`<div class="row"><div class="sev act"></div><div class="grow"><b>${v.id} service dans ${svcLeft(v)} h</b><small>Surveiller la machine</small></div></div>`).join('')}${!late.length&&!svc.length?'<div class="muted">Aucune alerte</div>':''}</div>`}
   if(t==='profile')body=`<div class="card" style="text-align:center"><div class="av" style="width:64px;height:64px;font-size:28px;margin:0 auto">${g[0]}</div><h2 style="margin-top:8px">${esc(g)}</h2><div class="muted">Guide</div></div><div class="card"><div class="line"><span>Sorties ce mois</span><b>${S.bookings.filter(b=>b.guide===g&&b.date.slice(0,7)===MONTH&&b.status==='done').length}</b></div><div class="line"><span>Incidents</span><b>${S.incidents.filter(i=>i.guide===g).length}</b></div></div>`;
   const tabs=[['home','Accueil','home'],['ride','Ma sortie','fleet'],['tasks','Tâches','check'],['alerts','Alertes','bell'],['profile','Profil','user']];
-  const guides=S.staff.filter(s=>s.role==='guide');
+  const guides=staffOn().filter(s=>s.role==='guide');
   return `<div class="ph"><div><h1>App Guide</h1><p>Vue mobile terrain · aucune donnée financière</p></div>${S.role!=='guide'?`<select style="width:auto" onchange="S.guideName=this.value;render()">${guides.map(s=>`<option ${s.name===g?'selected':''}>${s.name}</option>`).join('')}</select>`:''}</div>
   <div class="phone"><div class="screen"><div class="ptop"><img src="/logo.png" alt=""><div><small>Wild Adventures</small><h2>${now()<12*60?'Bonjour':'Bonsoir'} ${esc(g)}</h2></div></div><div class="pbody">${body}</div>
   <div class="pnav">${tabs.map(([k,l,i])=>`<button class="${t===k?'on':''}" onclick="S.guideTab='${k}';render()">${ic(i)}${l}</button>`).join('')}</div></div></div>`;
@@ -891,11 +907,41 @@ function priceBlock(b){const c=calc(b);
    ${c.disc?`<div class="line t-ol"><span>Remise Wild member −${CFG.member} %</span><span>−${aed(c.disc)}</span></div>`:''}
    ${b.options.map(k=>`<div class="line"><span>${OPTIONS[k][0]} <small class="muted">option</small></span><span>${aed(oPrice(b,k))}</span></div>`).join('')}
    <div class="line tot"><span>Total</span><span>${aed(c.total)}</span></div>
-   <div class="split"><div><small>${b.agentId?esc(S.agents[b.agentId].name)+' · '+c.pct+' % activités':'Agent'}</small><b>${aed(c.agentPart)}</b></div><div><small>Part Wild</small><b>${aed(c.wildPart)}</b></div></div>
+   <div class="split"><div><small>${b.agentId?esc(S.agents[b.agentId]?.name||'Agent')+' · '+c.pct+' % activités':'Agent'}</small><b>${aed(c.agentPart)}</b></div><div><small>Part Wild</small><b>${aed(c.wildPart)}</b></div></div>
+   ${b.agentId&&b.pctInit!=null&&+b.pctInit!==+b.pct?`<div class="small muted">Commission dérogée sur ce booking : ${b.pctInit} % → ${b.pct} % (taux par défaut de l'agent inchangé)</div>`:''}
+   ${b.agentId&&S.role==='owner'?`<button class="btn sm" style="align-self:flex-start" onclick="commModal('${b.id}')">Modifier la commission</button>`:''}
    <div class="line" style="margin-top:6px"><span class="muted">Payé</span><b>${b.pays.map(p=>PAYSHORT[p.mode]+' '+aed(p.amount)).join(' · ')||'—'}</b></div>
    <div class="line"><span class="muted">Reste à payer sur place</span><b class="${c.rest>0?'t-crit':'t-ok'}">${aed(c.rest)}</b></div>
    ${(b.avoirs||[]).length?`<div class="line"><span class="muted">Avoir client (trop-perçu conservé)</span><b class="t-info">${aed(b.avoirs.reduce((s,a)=>s+a.amount,0))}</b></div>`:''}
    ${b.agentId?`<div class="line"><span class="muted">Solde avec l'agent</span><b class="${c.agentOwes>0.01?'t-or':c.agentOwes<-0.01?'t-info':'t-ok'}">${c.agentOwes>0.01?'Agent doit '+aed(c.agentOwes):c.agentOwes<-0.01?'Wild doit '+aed(-c.agentOwes):'Réglé'}</b></div>`:''}</div>`}
+/* Commission : dérogation au taux de l'agent pour CE booking uniquement (Direction) */
+function commModal(id){if(S.role!=='owner')return toast('Réservé à la Direction');const b=bk(id),a=S.agents[b.agentId];if(!a)return toast('Pas d\'agent sur ce booking');
+  const init=b.pctInit!=null?+b.pctInit:+b.pct,c=calc(b),m=b.date.slice(0,7),stl=S.settlements.filter(x=>x.agentId===a.id&&x.month===m);
+  modal(mh('Modifier la commission',esc(a.name)+' · '+b.num)+`<div class="sb">
+   <div class="g g3"><div class="stat"><span>Taux initial</span><b>${init} %</b></div><div class="stat"><span>Taux actuel</span><b>${c.pct} %</b></div><div class="stat"><span>Défaut de l'agent</span><b>${a.pct} %</b></div></div>
+   <label class="fld"><span>Nouveau taux pour ce booking (%)</span><input id="cmP" type="number" min="0" max="100" step="0.5" inputmode="decimal" value="${c.pct}" oninput="commPreview('${id}')"></label>
+   <label class="fld"><span>Raison</span><input id="cmW" placeholder="Ex. geste commercial négocié avec l'agent"></label>
+   <div id="cmPrev">${commPrevHtml(b,c.pct)}</div>
+   ${stl.length?`<div class="note">Des règlements ${monthLbl(m)} existent déjà avec ${esc(a.name)} : ils sont conservés tels quels. La différence apparaîtra comme ajustement dans le solde de l'agent.</div>`:''}
+   <p class="small muted" style="margin:0">Le total client et ses paiements ne changent pas. Seules la part agent, la part Wild et le solde avec l'agent sont recalculés.</p>
+  </div><div class="sf"><button class="btn ghost" onclick="openB('${id}')">Annuler</button><button class="btn pri" onclick="commSave('${id}')">Enregistrer</button></div>`)}
+function commPrevHtml(b,p){const ok=p!==''&&isFinite(+p)&&+p>=0&&+p<=100;if(!ok)return '<div class="note bad">Le taux doit être compris entre 0 et 100 %.</div>';
+  const c0=calc(b),c1=calc({...b,pct:+p}),d=r2(c1.agentPart-c0.agentPart);
+  return `<div class="line"><span>Base commissionnable (activités)</span><b>${aed(c1.actNet)}</b></div>
+   <div class="split"><div><small>Agent · ${+p} %</small><b>${aed(c1.agentPart)}</b></div><div><small>Part Wild</small><b>${aed(c1.wildPart)}</b></div></div>
+   ${Math.abs(d)>0.009?`<div class="small muted">Variation part agent : ${d>0?'+':''}${aed(d)}</div>`:''}
+   <div class="line"><span class="muted">Solde avec l'agent</span><b>${c1.agentOwes>0.01?'Agent doit '+aed(c1.agentOwes):c1.agentOwes<-0.01?'Wild doit '+aed(-c1.agentOwes):'Réglé'}</b></div>`}
+function commPreview(id){const e=$('#cmPrev');if(e)e.innerHTML=commPrevHtml(bk(id),$('#cmP').value)}
+function commSave(id){if(S.role!=='owner')return toast('Réservé à la Direction');const b=bk(id),v=$('#cmP').value.trim(),p=+v;
+  if(v===''||!isFinite(p)||p<0||p>100)return toast('Le taux doit être compris entre 0 et 100 %');
+  if(p===+b.pct){toast('Taux inchangé');return openB(id)}
+  const c0=calc(b),a=S.agents[b.agentId],m=b.date.slice(0,7),why=$('#cmW').value.trim();
+  if(b.pctInit==null)b.pctInit=+b.pct;
+  const from=+b.pct;b.pct=p;const c1=calc(b);
+  b.pctOverride={from,to:p,init:b.pctInit,by:ROLES[S.role].name,d:TODAY,at:hm(now()),why};
+  const had=S.settlements.some(x=>x.agentId===a.id&&x.month===m);
+  logB(b,'Commission modifiée : '+from+' % → '+p+' % · agent '+aed(c0.agentPart)+' → '+aed(c1.agentPart)+' · Wild '+aed(c0.wildPart)+' → '+aed(c1.wildPart)+(had?' · ajustement '+(c1.agentPart-c0.agentPart>0?'+':'')+aed(c1.agentPart-c0.agentPart)+' sur le solde '+monthLbl(m)+' (règlements conservés)':''),why);
+  toast('Commission : '+p+' % · agent '+aed(c1.agentPart)+' · Wild '+aed(c1.wildPart));render();openB(id)}
 function openB(id){
   const b=bk(id);if(!b)return;const s=stOf(b),c=calc(b);let main='';
   const it=(bl,k,l,okTxt)=>{const x=bl.find(y=>y.k===k);return`<div class="chk ${x?(x.lvl==='crit'?'bad':'no'):'ok'}"><div class="ic">${x?'!':'✓'}</div><b>${l}<small>${x?esc(x.detail):okTxt}</small></b>${x?`<button class="btn sm" onclick="${x.fn}">${x.btn}</button>`:''}</div>`};
@@ -921,7 +967,7 @@ function openB(id){
    ${live(b)&&b.status!=='done'?`<div class="acts" style="justify-content:flex-end"><button class="btn exc" onclick="cancelModal('${b.id}')">Annuler le booking</button>${c.paid>0?`<button class="btn exc" onclick="refundModal('${b.id}')">Rembourser</button>`:''}</div>`:''}
   </div>`,{drawer:true});
 }
-function agentMsg(b){const c=calc(b);return ['*Booking confirmé – Wild Adventures*',b.num,'Client : '+b.client,'Date : '+fmtLong(b.date)+' à '+b.time,'Activité : '+svcLabel(b)+(fleetItems(b).length?' ('+(b.dur===120?'2 h':'1 h')+')':'')+(c.disc?' (remise member −'+CFG.member+' %)':''),'Prix activités : '+aed(c.actNet),...(b.options.length?['Options (sans commission) : '+b.options.map(k=>OPTIONS[k][0]).join(', ')]:[]),'Commission '+c.pct+' % : '+aed(c.agentPart),'Payé à l\'agent : '+aed(c.paidAgent),c.agentOwes>0.01?'À reverser à Wild : '+aed(c.agentOwes):c.agentOwes<-0.01?'Wild vous doit : '+aed(-c.agentOwes):'Solde : réglé','Reste à payer sur place : '+aed(c.rest),'Lieu : Wild Adventures, Al Badayer'].join('\n')}
+function agentMsg(b){const c=calc(b);return ['*Booking confirmé – Wild Adventures*',b.num,'Client : '+b.client,'Date : '+fmtLong(b.date)+' à '+b.time,'Activité : '+svcLabel(b)+(fleetItems(b).length?' ('+durLbl(b.dur)+')':'')+(c.disc?' (remise member −'+CFG.member+' %)':''),'Prix activités : '+aed(c.actNet),...(b.options.length?['Options (sans commission) : '+b.options.map(k=>OPTIONS[k][0]).join(', ')]:[]),'Commission '+c.pct+' % : '+aed(c.agentPart),'Payé à l\'agent : '+aed(c.paidAgent),c.agentOwes>0.01?'À reverser à Wild : '+aed(c.agentOwes):c.agentOwes<-0.01?'Wild vous doit : '+aed(-c.agentOwes):'Solde : réglé','Reste à payer sur place : '+aed(c.rest),'Lieu : Wild Adventures, Al Badayer'].join('\n')}
 function gcal(b){const s=Date.parse(b.date+'T'+b.time+':00Z')-TZ;const f=e=>new Date(e).toISOString().replace(/[-:]/g,'').slice(0,15)+'Z';return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent(b.time+' '+b.client+' · '+svcLabel(b))+'&dates='+f(s)+'/'+f(s+durOf(b)*6e4)+'&ctz=Asia/Dubai&location='+encodeURIComponent('Wild Adventures, Al Badayer')+'&details='+encodeURIComponent(b.num+'\n'+b.phone)}
 function noShow(id){calSync(id);const b=bk(id);b.status='noshow';b.vehicles=[];logB(b,'Client absent');closeModal();render();toast('Marqué absent')}
 function quickPay(){
@@ -995,7 +1041,7 @@ function toggleVeh(el,vid){const grid=el.parentNode,need=+grid.dataset.need,m=gr
   S._sel.push(vid);el.classList.add('on')}
 function saveVeh(id){const b=bk(id);b.vehicles=S._sel.filter(x=>veh(x).status==='available'||b.vehicles.includes(x));logB(b,'Véhicules : '+(b.vehicles.join(' / ')||'aucun'));closeModal();render();toast('Véhicules assignés');openB(id)}
 function guideModal(id){
-  const b=bk(id);const gs=S.staff.filter(s=>s.role==='guide').map(s=>({s,g:guideState(s.name)}));
+  const b=bk(id);const gs=staffOn().filter(s=>s.role==='guide').map(s=>({s,g:guideState(s.name)}));
   const busyUp=n=>todayB().find(o=>o.id!==id&&o.status==='up'&&o.guide===n&&Math.abs(toMin(o.time)-toMin(b.time))<durOf(b));
   const grp=(k,t)=>{const l=gs.filter(x=>x.g.k===k);return l.length?`<div class="grp">${t}</div>${l.map(({s,g})=>{const o=k==='available'?busyUp(s.name):null;return`<div class="row"><div class="av">${s.name[0]}</div><div class="grow"><b>${esc(s.name)}${b.guide===s.name?' · assigné':''}</b><small>${o?'Déjà sur '+o.num+' à '+o.time:esc(g.txt)}</small></div>${k==='available'&&!o?`<button class="btn ${b.guide===s.name?'':'pri'} sm" onclick="setGuide('${id}','${s.name}')">${b.guide===s.name?'Assigné':'Choisir'}</button>`:''}</div>`}).join('')}`:''};
   modal(mh('Assigner un guide',`${b.num} · ${esc(b.client)} · ${b.time}`)+`<div class="sb">${grp('available','Disponibles')}${grp('riding','En sortie')}${grp('break','En pause')}${grp('off','Repos')}</div>`);
@@ -1054,7 +1100,7 @@ function saveTime(id){const b=bk(id),d=$('#nd').value||b.date,t=$('#nt').value||
   b.vehicles=d===b.date?b.vehicles.filter(v=>!clash.includes(v)):[];b.date=d;b.time=t;b.status='up';b.arrivedAt=null;b.arrivedDate=null;b.alerted={};logB(b,'Reporté : '+old+' → '+fmtD(d)+' '+t,$('#nw').value);calSync(id);S.bkDay=d;closeModal();render();toast('Booking reporté · pense à mettre à jour l\'agenda');openB(id)}
 function upgradeModal(id){
   const b=bk(id);const [m,q]=fleetItems(b).sort((a,c)=>ACT[a[0]].rank-ACT[c[0]].rank)[0];
-  const ups=Object.entries(ACT).filter(([o,M])=>M.rank>ACT[m].rank&&M.seats>=ACT[m].seats&&M.fleet===ACT[m].fleet&&priceOf(o,b.dur)!=null);
+  const ups=Object.entries(ACT).filter(([o,M])=>!M.off&&M.rank>ACT[m].rank&&M.seats>=ACT[m].seats&&M.fleet===ACT[m].fleet&&priceOf(o,b.dur)!=null);
   modal(mh('Surclasser',b.num)+`<div class="sb"><div class="card flat"><h3>Actuel</h3><b>${q} × ${ACT[m].name}</b><div class="muted">${aed(unitOf(b,m))} / machine</div></div><div class="grp">Surclassements</div>
   ${ups.map(([o,M])=>{const free=freeCount(o,b.date,toMin(b.time),durOf(b),id)>=q;const diff=(priceOf(o,b.dur)-unitOf(b,m))*q*(b.member?1-CFG.member/100:1);return`<div class="row"><div class="grow"><b>${M.name}</b><small>${aed(priceOf(o,b.dur))} · différence +${aed(diff)}${b.member?' (remise member incluse)':''}${free?'':' · indisponible à '+b.time}</small></div><button class="btn ${free?'pri':''} sm" ${free?'':'disabled'} onclick="doUpgrade('${id}','${m}','${o}',${diff})">Choisir</button></div>`}).join('')||'<div class="empty">Déjà au niveau maximum</div>'}</div>`)}
 function doUpgrade(id,m,o,diff){const b=bk(id),q=b.items[m];delete b.items[m];delete b.unit[m];b.items[o]=(b.items[o]||0)+q;b.vehicles=b.vehicles.filter(v=>veh(v).model!==m);logB(b,'Surclassement '+ACT[m].short+' → '+ACT[o].short);render();toast('Surclassement : +'+aed(diff));payModal(id,diff)}
@@ -1133,15 +1179,15 @@ function newBooking(phone){const c=phone?client(phone):null;const d=S.bkDay>=TOD
   S.F={date:d,time:d===TODAY?hm(ceil5(now()+10)):'16:00',dur:60,phone:c?.phone||'',client:c?.name||'',member:!!c?.member,lines:[newLine()],options:[],demands:[],pays:[],agentId:'',channel:'WhatsApp',notes:'',gear:{},ext:{},why:'',saved:false,notify:true,overAction:'',overMode:'cash'};
   go('new')}
 function editBooking(id){const b=bk(id);
-  const lines=fleetItems(b).map(([m,q])=>({m,qty:q,unit:unitOf(b,m),custom:b.unit[m]!=null&&b.unit[m]!==priceOf(m,b.dur)}));
+  const lines=fleetItems(b).map(([m,q])=>{const p=priceOf(m,b.dur);return{m,qty:q,unit:unitOf(b,m),custom:p!=null&&b.unit[m]!=null&&+b.unit[m]!==p}});
   if(isSafari(b))lines.push({m:SAF,items:Object.fromEntries(Object.keys(SAFARI).map(k=>[k,{qty:b.safari[k]||0,unit:sPrice(b,k)}]))});
-  S.F={id,date:b.date,time:b.time,dur:b.dur,phone:b.phone,client:b.client,member:b.member,lines:lines.length?lines:[newLine()],options:b.options.map(k=>({k,price:oPrice(b,k)})),demands:b.demands.map(d=>({...d})),pays:b.pays.map(p=>({...p})),agentId:b.agentId,channel:b.channel,notes:b.notes,gear:JSON.parse(JSON.stringify(b.gear||{})),ext:{...b.ext},why:'',saved:false,draft:b.status==='draft',notify:b.status==='draft',overAction:'',overMode:'cash',avoir0:r2((b.avoirs||[]).reduce((s,a)=>s+a.amount,0))};
+  S.F={id,date:b.date,time:b.time,dur:b.dur,phone:b.phone,client:b.client,clientId:b.clientId||(client(b.phone)?uidOf(client(b.phone)):''),member:b.member,lines:lines.length?lines:[newLine()],options:b.options.map(k=>({k,price:oPrice(b,k)})),demands:b.demands.map(d=>({...d})),pays:b.pays.map(p=>({...p})),agentId:b.agentId,channel:b.channel,notes:b.notes,gear:JSON.parse(JSON.stringify(b.gear||{})),ext:{...b.ext},why:'',saved:false,draft:b.status==='draft',notify:b.status==='draft',overAction:'',overMode:'cash',avoir0:r2((b.avoirs||[]).reduce((s,a)=>s+a.amount,0))};
   go('new')}
 /* Brouillon -> objet booking (pour calculer en direct) */
 function fBooking(F){const items={},unit={},safari={},sunit={},oprice={};
   F.lines.forEach(l=>{if(l.m===SAF){Object.entries(l.items).forEach(([k,x])=>{if(+x.qty>0){safari[k]=+x.qty;sunit[k]=+x.unit||0}})}else if(l.m){items[l.m]=(items[l.m]||0)+(+l.qty||1);unit[l.m]=+l.unit||0}});
   F.options.forEach(o=>oprice[o.k]=+o.price||0);
-  return mkB({id:F.id||'tmp',num:F.id?bk(F.id).num:'—',date:F.date,time:F.time,dur:F.dur,phone:F.phone,client:F.client,member:F.member,items,unit,safari,sunit,options:F.options.map(o=>o.k),oprice,demands:F.demands.filter(d=>d.tag),pays:F.pays.filter(p=>+p.amount).map(p=>({mode:p.mode,amount:+p.amount,at:p.at||hm(now()),...(p.d?{d:p.d}:p.at?{}:{d:TODAY})})),agentId:F.agentId,channel:F.channel,notes:F.notes,gear:F.gear,ext:F.ext,history:[{t:'',x:''}]});}
+  return mkB({id:F.id||'tmp',num:F.id?bk(F.id).num:'—',date:F.date,time:F.time,dur:F.dur,phone:F.phone,client:F.client,clientId:'',member:F.member,items,unit,safari,sunit,options:F.options.map(o=>o.k),oprice,demands:F.demands.filter(d=>d.tag),pays:F.pays.filter(p=>+p.amount).map(p=>({mode:p.mode,amount:+p.amount,at:p.at||hm(now()),...(p.d?{d:p.d}:p.at?{}:{d:TODAY})})),agentId:F.agentId,channel:F.channel,notes:F.notes,gear:F.gear,ext:F.ext,history:[{t:'',x:''}]});}
 const fItems=F=>Object.fromEntries(F.lines.filter(l=>l.m&&l.m!==SAF).map(l=>[l.m,+l.qty||1]));
 function fSet(path,val,hard){const ks=path.split('.');let o=S.F;ks.slice(0,-1).forEach(k=>o=o[k]);o[ks[ks.length-1]]=val;if(hard)fHard();else fSoft()}
 function fHard(){const y=window.scrollY;render();window.scrollTo(0,y)}
@@ -1149,10 +1195,27 @@ function fLineModel(i,m){const F=S.F,l=F.lines[i];if(m&&m!==l.m&&F.lines.some((x
   if(m===SAF){F.lines[i]={m:SAF,items:Object.fromEntries(Object.keys(SAFARI).map(k=>[k,{qty:k==='adult'?1:0,unit:SAFARI[k][1]}]))}}
   else F.lines[i]={m,qty:l.qty||1,unit:m?priceOf(m,F.dur)??'':'',custom:false};
   fHard()}
-function fDur(d){const F=S.F;F.dur=+d;F.lines.forEach(l=>{if(l.m&&l.m!==SAF&&!l.custom)l.unit=priceOf(l.m,F.dur)??0});fHard()}
-function fUnit(i,v){const l=S.F.lines[i];l.unit=v;l.custom=+v!==priceOf(l.m,S.F.dur);fSoft()}
+function fDur(d){const F=S.F;if(d==='custom'){F.durCustom=true;fHard();return}F.durCustom=false;fDurSet(+d)}
+function fDurSet(min){const F=S.F;min=Math.round(+min||0);if(!(min>0)){toast('La durée doit être positive');fHard();return}
+  F.dur=min;F.lines.forEach(l=>{if(l.m&&l.m!==SAF&&!l.custom)l.unit=priceOf(l.m,F.dur)??''});fHard()}
+function fDurHM(){const h=Math.max(0,+($('#durH')?.value)||0),m=Math.max(0,+($('#durM')?.value)||0);fDurSet(h*60+m)}
+const DURS=[30,60,120];
+function durSelect(F){const custom=F.durCustom||!DURS.includes(F.dur);
+  return `<label class="inl">Durée <select onchange="fDur(this.value)" aria-label="Durée">${DURS.map(d=>`<option value="${d}" ${!custom&&F.dur===d?'selected':''}>${d===30?'30 min':d===60?'1 heure':'2 heures'}</option>`).join('')}<option value="custom" ${custom?'selected':''}>Durée personnalisée…</option></select></label>
+  ${custom?`<span class="inl durhm"><input id="durH" type="number" min="0" inputmode="numeric" value="${Math.floor(F.dur/60)}" aria-label="Heures" onchange="fDurHM()"> h <input id="durM" type="number" min="0" max="59" step="5" inputmode="numeric" value="${F.dur%60}" aria-label="Minutes" onchange="fDurHM()"> min</span>`:''}`}
+/* Ligne sans tarif configuré pour cette durée : prix manuel obligatoire */
+const noTariff=(l,F)=>l.m&&l.m!==SAF&&priceOf(l.m,F.dur)==null;
+const spTxt=(l,F)=>!l.m||l.m===SAF?'':noTariff(l,F)?(+l.unit>0?'Prix manuel (aucun tarif '+durLbl(F.dur)+')':'<span class="t-crit">Aucun tarif pour '+durLbl(F.dur)+' : saisis le prix</span>'):l.custom?'Prix spécial · habituel '+aed(priceOf(l.m,F.dur)):'';
+function fUnit(i,v){const l=S.F.lines[i];l.unit=v;const p=priceOf(l.m,S.F.dur);l.custom=p!=null&&+v!==p;fSoft()}
 function fPhone(v){S.F.phone=v;fSoft()}
-function fUseClient(p){const c=client(p);S.F.phone=c.phone;S.F.client=c.name;S.F.member=c.member;fHard()}
+function fUseClient(p){const c=client(p);S.F.phone=c.phone;S.F.client=c.name;S.F.member=c.member;S.F.clientId=uidOf(c);fHard()}
+/* Recherche dans le registre : nom (dès 2 lettres, sans majuscules ni accents) ou téléphone (dès 4 chiffres) */
+function clientMatches(F){const q=norm(F.client),d=digits(F.phone);if(q.length<2&&d.length<4)return [];
+  const hit=c=>(q.length>=2&&norm(c.name).includes(q))||(d.length>=4&&digits(c.phone).includes(d));
+  const score=c=>(norm(c.name).startsWith(q)?0:1)+(d.length>=4&&digits(c.phone).includes(d)?-1:0);
+  return S.clients.filter(hit).sort((a,b)=>score(a)-score(b)||a.name.localeCompare(b.name)).slice(0,6)}
+function fPickClient(i){const c=S.F._cm?.[i];if(!c)return;const F=S.F;F.client=c.name;if(c.phone)F.phone=c.phone;F.member=!!c.member;F.clientId=uidOf(c);fHard()}
+const fLinked=F=>F.clientId&&S.clients.find(c=>c._id===F.clientId);
 function fAgent(id){const F=S.F;F.agentId=id;F.channel=id?'Agent / plateforme':(F.channel==='Agent / plateforme'?'WhatsApp':F.channel);fHard()}
 function fAdd(kind){const F=S.F,c=calc(fBooking(F));
   if(kind==='line')F.lines.push(newLine());
@@ -1176,17 +1239,23 @@ function fPlaceHtml(c){const F=S.F,over=r2(c.paid-c.total-(F.avoir0||0));
 /* zones mises à jour sans redessiner (la saisie garde le focus) */
 function fSoft(){const F=S.F;if(!F)return;const b=fBooking(F),c=calc(b);
   F.lines.forEach((l,i)=>{const t=document.getElementById('lt'+i);if(!t)return;if(l.m===SAF){t.textContent=aed(Object.values(l.items).reduce((s,x)=>s+(+x.qty||0)*(+x.unit||0),0));Object.entries(l.items).forEach(([k,x])=>{const e=document.getElementById('st'+i+k);if(e)e.textContent=aed((+x.qty||0)*(+x.unit||0))})}else t.textContent=l.m?aed((+l.qty||0)*(+l.unit||0)):'—';
-    const sp=document.getElementById('sp'+i);if(sp)sp.innerHTML=l.m&&l.m!==SAF&&l.custom?`Prix spécial · habituel ${aed(priceOf(l.m,F.dur))}`:'';});
+    const sp=document.getElementById('sp'+i);if(sp)sp.innerHTML=spTxt(l,F);});
   const fc=document.getElementById('fclient');if(fc)fc.innerHTML=fClientHint();
   const av=document.getElementById('favail');if(av)av.innerHTML=fAvailHtml();
   const sm=document.getElementById('fsum');if(sm)sm.innerHTML=fSumHtml(b,c);
   const pb=document.getElementById('fplace');if(pb)pb.innerHTML=fPlaceHtml(c);
   F.lines.forEach((l,i)=>{const g=document.getElementById('gear'+i);if(g&&l.m&&ACT[l.m]?.gear){const items={};items[l.m]=+l.qty||1;const o={items,gear:F.gear};g.innerHTML=gearBox(o,l.m,'S.F.gear.'+l.m,'fSoft()');F.gear=o.gear}});
 }
-function fClientHint(){const F=S.F,d=digits(F.phone);if(d.length<4)return '<span class="muted small">Tape au moins 4 chiffres : le registre clients est consulté pour éviter les doublons (essaie 1188).</span>';
-  const c=S.clients.find(x=>digits(x.phone).includes(d));if(!c)return d.length>=6?'<span class="small t-ol">Nouveau client : il sera ajouté au registre à la confirmation.</span>':'';
-  if(digits(c.phone)===digits(F.phone)&&c.name===F.client)return `<span class="pill p-ok">Client du registre</span> <span class="small muted">${clientStats(c).visits} visite(s) · ${aed(clientStats(c).spend)} dépensés</span> ${c.member?'<span class="wm">Wild member</span>':''}`;
-  return `<span class="small"><b>Client existant : ${esc(c.name)}</b> · ${esc(c.phone)} · ${clientStats(c).visits} visite(s)</span> ${c.member?'<span class="wm">Wild member</span>':''} <button class="btn sm go" onclick="fUseClient('${esc(c.phone)}')">Utiliser</button>`}
+function fClientHint(){const F=S.F,d=digits(F.phone),q=norm(F.client);
+  const L=fLinked(F);if(L&&L.name===F.client&&(!L.phone||digits(L.phone)===d))return `<span class="pill p-ok">Client du registre</span> <span class="small"><b>${esc(L.name)}</b> · ${esc(L.phone||'sans téléphone')}</span> <span class="small muted">${clientStats(L).visits} visite(s) · ${aed(clientStats(L).spend)} dépensés</span> ${L.member?'<span class="wm">Wild member</span>':''} <button class="btn sm ghost" onclick="S.F.clientId='';S.F.client='';S.F.phone='';fHard()">Changer</button>`;
+  if(F.clientId&&!L)F.clientId='';
+  const ms=clientMatches(F);F._cm=ms;
+  if(d.length>=4){const c=S.clients.find(x=>digits(x.phone)===d);if(c&&c.name===F.client){F.clientId=uidOf(c);return fClientHint()}}
+  if(ms.length)return `<div class="csug" role="listbox" aria-label="Clients du registre"><span class="small muted">Clients du registre :</span>${ms.map((c,i)=>`<button type="button" class="csug-i" role="option" onclick="fPickClient(${i})"><b>${esc(c.name)}</b><small>${esc(c.phone||'sans téléphone')} · ${clientStats(c).visits} visite(s)${c.member?' · member':''}</small></button>`).join('')}<span class="small muted">Aucun ne correspond ? Continue la saisie : un nouveau client sera créé.</span></div>`;
+  if(d.length>=6)return '<span class="small t-ol">Nouveau client : il sera ajouté au registre à la confirmation.</span>';
+  if(q.length>=2)return '<span class="small t-ol">Aucun client trouvé avec ce nom : ajoute son téléphone pour le créer au registre.</span>';
+  return '<span class="muted small">Tape au moins 2 lettres du nom ou 4 chiffres du téléphone : le registre clients est consulté pour éviter les doublons.</span>';
+}
 function fAvailHtml(){const F=S.F;const items=fItems(F);F._opts=null;if(!Object.keys(items).length||!F.time)return '';
   const t=toMin(F.time);const rows=Object.entries(items).map(([m,q])=>{const f=Math.max(0,freeCount(m,F.date,t,F.dur,F.id))+(F.id?0:0);const ext=F.ext[m]||0;return f+ext>=q?`<span class="pill p-ok">${esc(ACT[m].short)} : ${f} libre(s)${ext?' + '+ext+' partenaire':''}</span>`:`<span class="pill p-crit">${esc(ACT[m].short)} : ${f} libre(s) sur ${q}</span>`});
   const ok=Object.entries(items).every(([m,q])=>Math.max(0,freeCount(m,F.date,t,F.dur,F.id))+(F.ext[m]||0)>=q);
@@ -1210,7 +1279,8 @@ function fSumHtml(b,c){const F=S.F,ag=F.agentId&&S.agents[F.agentId];
    ${!F.id||F.draft?`<label class="cbox"><input type="checkbox" ${F.notify?'checked':''} onchange="S.F.notify=this.checked"><span class="small">Envoyer la confirmation WhatsApp ${F.agentId?'à '+esc(S.agents[F.agentId]?.name||'l\'agent')+' (récap commission)':'au client (sans commission)'} et ajouter à l'agenda</span></label>`:''}<button class="btn pri big wide" onclick="fSave()">${F.draft?'Valider et confirmer':F.id?'Enregistrer la modification':'Confirmer le booking'}</button>
    ${F.id?`<button class="btn exc wide" onclick="if(this.dataset.sure){fDelete()}else{this.dataset.sure=1;this.textContent='Confirmer la suppression'}">Supprimer le booking</button>`:''}`}
 const del=(k,i)=>`<button class="x" onclick="fDel('${k}',${i})" aria-label="Retirer">✕</button>`;
-function mSelect(l,i){return `<select onchange="fLineModel(${i},this.value)" aria-label="Machine"><option value="">Choisir…</option>${TIERS.map(([t])=>`<optgroup label="${t}">${Object.entries(ACT).filter(([,M])=>M.tier===t).map(([m,M])=>`<option value="${m}" ${l.m===m?'selected':''}>${esc(M.name)}</option>`).join('')}</optgroup>`).join('')}<optgroup label="Safari"><option value="${SAF}" ${l.m===SAF?'selected':''}>Safari désert</option></optgroup></select>`}
+function mSelect(l,i){const vis=Object.entries(ACT).filter(([m,M])=>!M.off||l.m===m),tiers=TIERS.map(([t])=>t),grp=(lbl,arr)=>arr.length?`<optgroup label="${esc(lbl)}">${arr.map(([m,M])=>`<option value="${m}" ${l.m===m?'selected':''}>${esc(M.name)}${M.off?' (archivé)':''}</option>`).join('')}</optgroup>`:'';
+  return `<select onchange="fLineModel(${i},this.value)" aria-label="Machine"><option value="">Choisir…</option>${tiers.map(t=>grp(t,vis.filter(([,M])=>M.tier===t))).join('')}${grp('Autres modèles',vis.filter(([,M])=>!tiers.includes(M.tier)))}<optgroup label="Safari"><option value="${SAF}" ${l.m===SAF?'selected':''}>Safari désert</option></optgroup></select>`}
 VIEWS.new=()=>{
   const F=S.F;if(!F){newBooking();return ''}
   const b=fBooking(F),c=calc(b);
@@ -1219,7 +1289,7 @@ VIEWS.new=()=>{
       ${Object.entries(l.items).map(([k,x])=>`<div class="fr sub"><span>${esc(SAFARI[k][0])}</span><input type="number" min="0" inputmode="numeric" value="${x.qty}" oninput="S.F.lines[${i}].items.${k}.qty=Math.max(0,+this.value||0);fSoft()" aria-label="Nombre"><input type="number" inputmode="decimal" value="${x.unit}" oninput="S.F.lines[${i}].items.${k}.unit=+this.value||0;fSoft()" aria-label="Prix"><span class="ftot" id="st${i}${k}">${aed(x.qty*x.unit)}</span><span></span></div>`).join('')}`;
     const M=ACT[l.m];
     return `<div class="fr">${mSelect(l,i)}<input type="number" min="1" inputmode="numeric" value="${l.qty}" oninput="S.F.lines[${i}].qty=Math.max(1,+this.value||1);fSoft()" onchange="fHard()" aria-label="Nombre"><input type="number" inputmode="decimal" value="${l.unit}" oninput="fUnit(${i},this.value)" aria-label="Prix unité"><b class="ftot" id="lt${i}">${l.m?aed(l.qty*l.unit):'—'}</b>${del('line',i)}</div>
-      ${l.m?`<div class="fr note2"><span class="small muted">${esc(M.tier)} · ${INCL[M.fleet]||''}</span><span></span><span class="small t-or" id="sp${i}">${l.custom?'Prix spécial · habituel '+aed(priceOf(l.m,F.dur)):''}</span><span></span><span></span></div>`:''}
+      ${l.m?`<div class="fr note2"><span class="small muted">${esc(M.tier)} · ${INCL[M.fleet]||''}</span><span></span><span class="small t-or" id="sp${i}">${spTxt(l,F)}</span><span></span><span></span></div>`:''}
       ${M&&M.gear?`<div id="gear${i}">${(()=>{const items={};items[l.m]=+l.qty||1;const o={items,gear:F.gear};const h=gearBox(o,l.m,'S.F.gear.'+l.m,'fSoft()');F.gear=o.gear;return h})()}</div>`:''}`;
   };
   return `<div class="ph"><div><h1>${F.draft?'Valider le booking WhatsApp':F.id?'Modifier le booking':'Nouveau booking'}</h1><p>${F.draft?'Vérifie ce que l\'agent IA a compris, complète, puis valide':F.id?esc(bk(F.id).num):'Saisie rapide sur une seule page'}</p></div><button class="btn ghost" onclick="S.F=null;go('booking')">◀ Retour au Booking</button></div>
@@ -1230,7 +1300,7 @@ VIEWS.new=()=>{
      <label class="fld"><span>Date</span><input type="date" value="${F.date}" onchange="S.F.date=this.value||TODAY;fHard()"></label>
      <label class="fld"><span>Heure</span><input type="time" step="300" value="${F.time}" onchange="S.F.time=this.value;fHard()"></label></div>
      <div id="fclient" class="fhint">${fClientHint()}</div></div>
-   <div class="card"><h3>Machines et safari<label class="inl">Durée <select onchange="fDur(this.value)"><option value="60" ${F.dur===60?'selected':''}>1 heure</option><option value="120" ${F.dur===120?'selected':''}>2 heures</option></select></label></h3>
+   <div class="card"><h3>Machines et safari<span class="durbox">${durSelect(F)}</span></h3>
      <div class="fr fh"><span>Machine</span><span>Nb</span><span>Prix unité</span><span class="ftot">Total</span><span></span></div>
      ${F.lines.map(lineHtml).join('')}
      <button class="btn sm" style="align-self:flex-start" onclick="fAdd('line')">+ Ajouter une machine ou un safari</button>
@@ -1260,15 +1330,21 @@ function fSave(){
   const F=S.F;const tmp=fBooking(F),c=calc(tmp);
   if(!F.client.trim())return toast('Indique le nom du client');
   if(!fleetItems(tmp).length&&!isSafari(tmp))return toast('Choisis au moins une machine ou un safari');
+  const miss=F.lines.find(l=>noTariff(l,F)&&!(+l.unit>0));if(miss)return toast('Aucun tarif configuré pour '+mShort(miss.m)+' en '+durLbl(F.dur)+' : saisis le prix manuellement');
+  if(!(F.dur>0))return toast('La durée doit être positive');
   if(!(c.total>0))return toast('Indique un prix');
   const over=r2(c.paid-c.total-(F.avoir0||0));
   if(over>0.01&&!['refund','avoir'].includes(F.overAction))return toast('Trop-perçu de '+aed(over)+' : choisis Rembourser ou Créer un avoir (zone Paiement)');
   if(!F.time)return toast("Indique l'heure");
-  if(digits(F.phone).length>=6&&!client(F.phone))S.clients.push({name:F.client.trim(),phone:F.phone.trim(),country:'',member:F.member,memberSince:F.member?MONTH:'',notes:''});
-  const fields=['date','time','dur','phone','client','member','items','unit','safari','sunit','options','oprice','demands','pays','agentId','pct','channel','notes','gear','ext'];
+  /* Rattachement à la fiche choisie dans le registre : jamais de doublon */
+  const L=fLinked(F);let clientId='';
+  if(L&&norm(L.name)===norm(F.client)){clientId=L._id;if(!L.phone&&digits(F.phone).length>=6)L.phone=F.phone.trim()}
+  else if(digits(F.phone).length>=6){const ex=client(F.phone);if(ex)clientId=uidOf(ex);else{const nc={_id:uid(),name:F.client.trim(),phone:F.phone.trim(),country:'',member:F.member,memberSince:F.member?MONTH:'',notes:''};S.clients.push(nc);clientId=nc._id}}
+  const fields=['date','time','dur','phone','client','clientId','member','items','unit','safari','sunit','options','oprice','demands','pays','agentId','pct','channel','notes','gear','ext'];
   let b;
   if(F.id){b=bk(F.id);const before=JSON.parse(JSON.stringify(b));if(F.draft){b.status='up';b.missing=[]}
     fields.forEach(k=>{if(k==='pct'&&tmp.agentId===before.agentId)return;b[k]=JSON.parse(JSON.stringify(tmp[k]))});
+    if(before.agentId!==b.agentId){delete b.pctInit;delete b.pctOverride}
     b.vehicles=b.date===before.date?b.vehicles.filter(v=>b.items[veh(v).model]):[];
     const d=bDiff(before,b);if(!d.length&&!F.draft){toast('Aucune modification');return}
     logB(b,F.draft?'Validé par '+ROLES[S.role].name+(d.length?' · '+d.join(' · '):''):'Modification : '+d.join(' · '),F.why);
@@ -1277,6 +1353,7 @@ function fSave(){
     b.history=[{t:hm(now()),x:'Booking créé · '+svcLabel(b)+' · '+aed(calc(b).total)+' · '+(b.agentId?'agent '+S.agents[b.agentId].name:b.channel)}];
     S.bookings.push(b);if(F.saved)S.saved+=calc(b).total;
   }
+  b.clientId=clientId;
   if(over>0.01){
     if(F.overAction==='refund'){b.pays.push({mode:F.overMode||'cash',amount:-over,at:hm(now()),d:TODAY});logB(b,'Trop-perçu remboursé : '+aed(over)+' ('+(PAYSHORT[F.overMode||'cash']||'')+')',F.why)}
     else{b.avoirs=[...(b.avoirs||[]),{amount:over,at:hm(now()),d:TODAY,why:F.why||''}];logB(b,'Avoir client créé : '+aed(over)+' (trop-perçu conservé, à déduire d\'une prochaine visite)',F.why)}
@@ -1286,7 +1363,7 @@ function fSave(){
 }
 function fDelete(){const id=S.F.id;const ev=bk(id).calEventId;if(ev)setTimeout(()=>calSync(id,{deleted:true,calEventId:ev}),800);S.bookings=S.bookings.filter(b=>b.id!==id);S.F=null;go('booking');toast('Booking supprimé')}
 function bDiff(a,b){const out=[],f=(l,x,y)=>{if(String(x??'')!==String(y??''))out.push(l+' : '+(x===''||x==null?'—':x)+' → '+(y===''||y==null?'—':y))};
-  f('Client',a.client,b.client);f('Téléphone',a.phone,b.phone);f('Date',fmtD(a.date),fmtD(b.date));f('Heure',a.time,b.time);f('Durée',a.dur/60+' h',b.dur/60+' h');f('Activité',svcLabel(a),svcLabel(b));
+  f('Client',a.client,b.client);f('Téléphone',a.phone,b.phone);f('Date',fmtD(a.date),fmtD(b.date));f('Heure',a.time,b.time);f('Durée',durLbl(a.dur),durLbl(b.dur));f('Activité',svcLabel(a),svcLabel(b));
   f('Options',a.options.map(k=>OPTIONS[k][0]).join(', '),b.options.map(k=>OPTIONS[k][0]).join(', '));f('Demandes',a.demands.map(demText).join(', '),b.demands.map(demText).join(', '));
   f('Équipement',gearLines(a).join(' / '),gearLines(b).join(' / '));f('Total',aed(calc(a).total),aed(calc(b).total));
   f('Agent',a.agentId?S.agents[a.agentId].name:'aucun',b.agentId?S.agents[b.agentId].name:'aucun');f('Canal',a.channel,b.channel);f('Member',a.member?'oui':'non',b.member?'oui':'non');
@@ -1490,26 +1567,80 @@ function autoSettingsHtml(){const F=STORE.features||{};const st=(ok,l)=>`<div cl
    <div class="row"><div class="grow"><b>Notifications sur ce téléphone</b><br><small class="muted">Nouvelle réservation du site, booking WhatsApp à valider, client mécontent. Sur iPhone : ouvre d'abord l'appli depuis son icône sur l'écran d'accueil.</small><div id="pushState" class="small">${lastPushStep()&&!lastPushStep().includes('activées')?'Dernier essai : '+esc(lastPushStep()):''}</div></div><button class="btn sm pri" onclick="enablePush()">Activer</button></div>
    <div class="row"><div class="grow"><b>QR code d'accueil</b><br><small class="muted">À afficher au comptoir : le client scanne, envoie un message, il reçoit la bienvenue et son arrivée est notée. Le suivi de 20 h part ensuite sans modèle payant.</small></div><button class="btn sm" onclick="openCheckinQR()">Afficher / imprimer</button></div>
    ${STORE.demo?'':`<div class="row"><div class="grow"><b>Connecté en tant que</b><small>${esc(STORE.profile?.name||'')} · ${esc(STORE.user?.email||'')}</small></div><button class="btn sm" onclick="STORE.logout()">Se déconnecter</button></div>`}</div>`}
-function vehicleModal(){modal(mh('Ajouter une machine')+`<div class="sb"><div class="g g2"><label class="fld"><span>Identifiant</span><input id="nvi" placeholder="ex. X2-05"></label><label class="fld"><span>Modèle</span><select id="nvm">${Object.entries(ACT).map(([k,m])=>`<option value="${k}">${esc(m.name)}</option>`).join('')}</select></label><label class="fld"><span>Heures moteur</span><input id="nvh" type="number" step="0.1" value="0"></label><label class="fld"><span>Prochain service à (h)</span><input id="nvs" type="number" value="50"></label></div></div><div class="sf"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn pri" onclick="addVehicle()">Ajouter</button></div>`)}
-function addVehicle(){const id=$('#nvi').value.trim().toUpperCase();if(!id)return toast('Indique un identifiant');if(veh(id))return toast('Cet identifiant existe déjà');S.vehicles.push(V(id,$('#nvm').value,+$('#nvh').value||0,+$('#nvs').value||50,'available'));closeModal();render();toast('Machine ajoutée')}
+function vehicleModal(pre){const k0=pre||S._vmSel||'';S._vmSel='';modal(mh('Ajouter une machine')+`<div class="sb"><div class="g g2"><label class="fld"><span>Identifiant</span><input id="nvi" placeholder="ex. X2-05" value="${esc(S._vmId||'')}"></label><label class="fld"><span>Modèle</span><select id="nvm" onchange="if(this.value==='__new'){S._vmId=$('#nvi').value;modelModal('',{back:'vehicle'})}">${actOn().map(([k,m])=>`<option value="${k}" ${k===k0?'selected':''}>${esc(m.name)}</option>`).join('')}${S.role==='owner'?'<option value="__new">+ Créer un nouveau modèle…</option>':''}</select></label><label class="fld"><span>Heures moteur</span><input id="nvh" type="number" step="0.1" value="0"></label><label class="fld"><span>Prochain service à (h)</span><input id="nvs" type="number" value="50"></label></div></div><div class="sf"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn pri" onclick="addVehicle()">Ajouter</button></div>`)}
+function addVehicle(){const id=$('#nvi').value.trim().toUpperCase();if(!id)return toast('Indique un identifiant');if(!ACT[$('#nvm').value])return toast('Choisis un modèle');S._vmId='';if(veh(id))return toast('Cet identifiant existe déjà');S.vehicles.push(V(id,$('#nvm').value,+$('#nvh').value||0,+$('#nvs').value||50,'available'));closeModal();render();toast('Machine ajoutée')}
 function removeVehicle(id){if(S.bookings.some(b=>['up','riding'].includes(b.status)&&b.vehicles.includes(id)))return toast('Machine assignée à un booking en cours');S.vehicles=S.vehicles.filter(v=>v.id!==id);closeModal();render();toast('Machine retirée')}
+/* ---------- Catalogue des modèles (Direction) ----------
+   Un modèle (ACT) est distinct des machines physiques (S.vehicles) et des bookings.
+   Un modèle utilisé n'est jamais supprimé : il est archivé et reste lisible dans l'historique. */
+const FLEETN={buggy:'Buggy',quad:'Quad',bike:'Dirt bike'};
+function setModelPrice(k,d,v){if(S.role!=='owner')return toast('Réservé à la Direction');const M=ACT[k];M.p=M.p||{};
+  if(v===''||v==null){delete M.p[d];toast('Tarif '+durLbl(d)+' retiré')}else if(+v>=0){M.p[d]=+v;toast('Prix mis à jour')}else toast('Prix invalide')}
+function modelUse(k){return{bookings:S.bookings.filter(b=>(b.items||{})[k]>0).length,vehicles:S.vehicles.filter(v=>v.model===k).length}}
+function modelsModal(){if(S.role!=='owner')return toast('Réservé à la Direction');
+  const row=([k,M])=>{const u=modelUse(k);return `<div class="row"><div class="grow"><b>${esc(M.name)}</b>${M.off?' <span class="pill p-grey">Archivé</span>':''}<small>${FLEETN[M.fleet]||M.fleet} · ${esc(M.tier)} · ${M.seats} place(s)${M.power?' · '+esc(M.power):''} · ${[[30,'30 min'],[60,'1 h'],[120,'2 h']].filter(([d])=>priceOf(k,d)!=null).map(([d,l])=>l+' '+aed(priceOf(k,d))).join(' · ')||'sans tarif'} · ${u.vehicles} machine(s) · ${u.bookings} booking(s)</small></div><button class="btn sm" onclick="modelModal('${k}')">Modifier</button></div>`};
+  const on=Object.entries(ACT).filter(([,M])=>!M.off),off=Object.entries(ACT).filter(([,M])=>M.off);
+  modal(mh('Catalogue des modèles',on.length+' actif(s)'+(off.length?' · '+off.length+' archivé(s)':''))+`<div class="sb">
+   <p class="small muted" style="margin:0">Un modèle = une référence de catalogue (nom, catégorie, places, tarifs). Les machines physiques sont dans Flotte. Les modèles déjà utilisés ne sont jamais effacés : ils sont archivés.</p>
+   ${on.map(row).join('')}${off.length?`<div class="grp">Archivés</div>${off.map(row).join('')}`:''}
+  </div><div class="sf"><button class="btn ghost" onclick="closeModal()">Fermer</button><button class="btn pri" onclick="modelModal('')">${ic('plus')}Nouveau modèle</button></div>`,{drawer:true})}
+function modelModal(k,o={}){if(S.role!=='owner')return toast('Réservé à la Direction');S._mmBack=o.back||'';
+  const M=k?ACT[k]:{name:'',short:'',fleet:'buggy',tier:'Best seller',seats:2,power:'',p:{},gear:false};const u=k?modelUse(k):{bookings:0,vehicles:0};
+  const tiers=[...new Set([...TIERS.map(([t])=>t),M.tier].filter(Boolean))];
+  modal(mh(k?'Modifier le modèle':'Nouveau modèle',k?esc(M.name):'Ajouté au catalogue, à la Flotte et au Booking')+`<div class="sb">
+   <label class="fld"><span>Nom complet</span><input id="mdn" value="${esc(M.name)}" placeholder="ex. Polaris RZR 1000 · 2 places"></label>
+   <div class="g g2"><label class="fld"><span>Nom court (cartes, agenda)</span><input id="mds" value="${esc(M.short)}" placeholder="ex. RZR 2p"></label>
+    <label class="fld"><span>Puissance / cylindrée</span><input id="mdw" value="${esc(M.power||'')}" placeholder="ex. 110 CV"></label>
+    <label class="fld"><span>Catégorie</span><select id="mdf">${Object.entries(FLEETN).map(([f,l])=>`<option value="${f}" ${M.fleet===f?'selected':''}>${l}</option>`).join('')}</select></label>
+    <label class="fld"><span>Gamme</span><select id="mdt">${tiers.map(t=>`<option ${M.tier===t?'selected':''}>${esc(t)}</option>`).join('')}</select></label>
+    <label class="fld"><span>Nombre de places</span><input id="mdp" type="number" min="1" inputmode="numeric" value="${M.seats}"></label>
+    <label class="cbox" style="align-self:end"><input type="checkbox" id="mdg" ${M.gear?'checked':''}><span>Tailles équipement à saisir</span></label></div>
+   <div class="grp">Tarifs par machine (AED) · vide = pas de tarif, prix manuel au booking</div>
+   <div class="g g3">${[[30,'30 min'],[60,'1 heure'],[120,'2 heures']].map(([d,l])=>`<label class="fld"><span>${l}</span><input id="mdp${d}" type="number" min="0" inputmode="decimal" value="${M.p?.[d]??''}" placeholder="—"></label>`).join('')}</div>
+   ${k?`<div class="note">${u.vehicles} machine(s) et ${u.bookings} booking(s) utilisent ce modèle. Un renommage s'affiche partout ; les prix déjà saisis sur les bookings ne changent pas.</div>`:''}
+  </div><div class="sf">${k?(M.off?`<button class="btn" onclick="modelArchive('${k}',false)">Réactiver</button>`:`<button class="btn" onclick="modelArchive('${k}',true)">Désactiver (archiver)</button>`)+(u.bookings||u.vehicles?'':`<button class="btn exc" onclick="if(this.dataset.sure){modelDelete('${k}')}else{this.dataset.sure=1;this.textContent='Confirmer la suppression'}">Supprimer</button>`):''}<button class="btn ghost" onclick="${o.back==='vehicle'?'vehicleModal()':'modelsModal()'}">Annuler</button><button class="btn pri" onclick="modelSave('${k}')">Enregistrer</button></div>`)}
+function modelCode(short){const base=norm(short).replace(/[^a-z0-9]/g,'').toUpperCase().slice(0,6)||'MOD';let c=base,i=2;while(ACT[c])c=base+(i++);return c}
+function modelSave(k){if(S.role!=='owner')return toast('Réservé à la Direction');
+  const name=$('#mdn').value.trim(),short=$('#mds').value.trim()||name.split('·')[0].trim(),seats=Math.round(+$('#mdp').value||0);
+  if(!name)return toast('Indique le nom du modèle');if(!(seats>=1))return toast('Le nombre de places doit être au moins 1');
+  const dup=Object.entries(ACT).find(([c,M])=>c!==k&&norm(M.name)===norm(name));if(dup)return toast('Un modèle porte déjà ce nom'+(dup[1].off?' (archivé : réactive-le plutôt)':''));
+  const p={};for(const d of [30,60,120]){const v=$('#mdp'+d).value.trim();if(v==='')continue;if(!(+v>=0))return toast('Tarif '+durLbl(d)+' invalide');p[d]=+v}
+  const fleet=$('#mdf').value,tier=$('#mdt').value;
+  const data={name,short,fleet,tier,seats,power:$('#mdw').value.trim(),p,gear:$('#mdg').checked};
+  let code=k;
+  if(k){const M=ACT[k],ch=[];[['Nom',M.name,name],['Nom court',M.short,short],['Catégorie',FLEETN[M.fleet],FLEETN[fleet]],['Gamme',M.tier,tier],['Places',M.seats,seats],['Puissance',M.power||'',data.power]].forEach(([l,a,b])=>{if(String(a??'')!==String(b??''))ch.push(l+' : '+(a||'—')+' → '+(b||'—'))});
+    [30,60,120].forEach(d=>{const a=priceOf(k,d),b=p[d]??null;if(a!==b)ch.push('Tarif '+durLbl(d)+' : '+(a==null?'—':aed(a))+' → '+(b==null?'—':aed(b)))});
+    Object.assign(M,data);if(ch.length)(M.log=M.log||[]).push({d:TODAY,t:hm(now()),by:ROLES[S.role].name,x:ch.join(' · ')});}
+  else{code=modelCode(short);const same=Object.values(ACT).filter(M=>M.fleet===fleet);
+    const rank=same.filter(M=>(priceOf2(M,60)??0)<=(p[60]??0)).reduce((r,M)=>Math.max(r,M.rank||0),0)+0.5;
+    ACT[code]={...data,rank,off:false,log:[{d:TODAY,t:hm(now()),by:ROLES[S.role].name,x:'Modèle créé'}]}}
+  toast(k?'Modèle mis à jour':'Modèle créé : '+short);render();
+  if(S._mmBack==='vehicle'){vehicleModal(code)}else modelsModal()}
+const priceOf2=(M,d)=>{const v=M.p?.[d];return v===''||v==null?null:+v};
+function modelArchive(k,off){if(S.role!=='owner')return toast('Réservé à la Direction');const M=ACT[k];M.off=off;(M.log=M.log||[]).push({d:TODAY,t:hm(now()),by:ROLES[S.role].name,x:off?'Modèle désactivé (archivé)':'Modèle réactivé'});
+  toast(off?'Modèle archivé : il n\'est plus proposé, l\'historique est conservé':'Modèle réactivé');render();modelsModal()}
+function modelDelete(k){if(S.role!=='owner')return toast('Réservé à la Direction');const u=modelUse(k);if(u.bookings||u.vehicles)return toast('Modèle utilisé : archive-le plutôt');
+  const n=ACT[k].name;delete ACT[k];toast('Modèle supprimé : '+n);render();modelsModal()}
 function staffModal(){modal(mh('Ajouter un membre de l\'équipe')+`<div class="sb"><label class="fld"><span>Nom</span><input id="nsn"></label><div class="g g2"><label class="fld"><span>Poste</span><select id="nsr"><option value="guide">Guide</option><option value="reception">Réception</option><option value="mechanic">Mécanicien</option><option value="manager">Manager</option><option value="coffee">Wild Coffee</option></select></label><label class="fld"><span>Horaires</span><input id="nss" placeholder="08-20" value="08-20"></label></div><p class="small muted" style="margin:0">Pour qu'il se connecte à l'appli, crée aussi son compte (guide de mise en ligne, étape 2).</p></div><div class="sf"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn pri" onclick="addStaff()">Ajouter</button></div>`)}
 function addStaff(){const n=$('#nsn').value.trim();if(!n)return toast('Indique un nom');S.staff.push({_id:uid(),name:n,role:$('#nsr').value,shift:$('#nss').value.trim()||'—',status:'notstarted',in:'',day:TODAY});closeModal();render();toast('Membre ajouté')}
 function setStaffStatus(i,v){const s=S.staff[i];s.status=v;s.day=TODAY;if((v==='present'||v==='late')&&!s.in)s.in=hm(now());render()}
 /* Fiche employé : pointage, correction, justification de retard (journalisées) */
-function staffDrawer(name){const s=S.staff.find(x=>x.name===name);if(!s)return;const i=S.staff.indexOf(s);
+function staffDrawer(name){const s=S.staff.find(x=>x.name===name);if(!s)return;const i=S.staff.indexOf(s);const own=S.role==='owner';
+  const past=S.bookings.filter(b=>b.guide===s.name).sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
   const RN={guide:'Guide',reception:'Réception',mechanic:'Mécanicien',manager:'Manager',coffee:'Wild Coffee'};
   const SL={present:'Présent',late:'En retard',break:'Pause',off:'Repos',absent:'Absent',notstarted:'Pas pointé'};
   const g=s.role==='guide'?guideState(s.name):null;
-  modal(mh(esc(s.name),(RN[s.role]||s.role)+' · shift '+esc(s.shift))+`<div class="sb">
+  modal(mh(esc(s.name),(RN[s.role]||s.role)+' · shift '+esc(s.shift)+' · '+(s.fullTime?'Full time':'Temps partiel / extra'))+`<div class="sb">
+   ${s.archived?`<div class="note">Archivé le ${dmy(s.archivedAt)}${s.archivedBy?' par '+esc(s.archivedBy):''} : n'apparaît plus dans le planning ni les affectations. Pointages, sorties et journal restent consultables ci-dessous.</div>`:''}
    ${g?`<div class="line"><span class="muted">Activité</span><b>${g.k==='riding'?'En sortie · '+esc(g.txt):esc(g.txt)}</b></div>`:''}
    <div class="g g2">
     <label class="fld"><span>Arrivée pointée</span><input type="time" value="${/^\d\d:\d\d$/.test(s.in||'')?s.in:''}" onchange="fixPunch(${i},this.value)"></label>
     <label class="fld"><span>Statut</span><select onchange="setStaffStatus(${i},this.value);staffDrawer('${esc(s.name)}')">${Object.entries(SL).map(([k,l])=>`<option value="${k}" ${s.status===k?'selected':''}>${l}</option>`).join('')}</select></label></div>
    ${s.late>0?`<div class="note ${s.justif?'ok':'bad'}">${s.late} min de retard sur le shift ${esc(s.shift)}${s.justif?' · justifié : '+esc(s.justif):''}</div>`:'<div class="note ok">Aucun retard aujourd’hui</div>'}
    <label class="fld"><span>Justifier le retard (retire l'alerte)</span><input value="${esc(s.justif||'')}" placeholder="Ex. circulation, rendez-vous médical" onchange="justifyLate(${i},this.value)"></label>
-   ${(s.log||[]).length?`<div class="grp">Journal</div>${s.log.slice().reverse().map(l=>`<div class="small muted">${esc(l.t)} · ${esc(l.x)}</div>`).join('')}`:''}
-  </div><div class="sf"><button class="btn" onclick="closeModal();go('staff')">Tout le staff</button><button class="btn pri" onclick="closeModal()">Fermer</button></div>`,{drawer:true});
+   ${(s.log||[]).length?`<div class="grp">Journal</div>${s.log.slice().reverse().map(l=>`<div class="small muted">${l.d?dmy(l.d)+' ':''}${esc(l.t)} · ${esc(l.x)}</div>`).join('')}`:''}
+   ${past.length?`<div class="grp">Sorties affectées (${past.length})</div>${past.slice(0,12).map(b=>`<div class="small muted" style="cursor:pointer" onclick="openB('${b.id}')">${dmy(b.date)} ${b.time} · ${esc(b.client)} · ${svcLabel(b)} · ${STATUS[stOf(b)]?.[0]||b.status}</div>`).join('')}${past.length>12?`<div class="small muted">… et ${past.length-12} autre(s)</div>`:''}`:''}
+  </div><div class="sf">${own?(s.archived?`<button class="btn" onclick="staffUnarchive(${i})">Réactiver</button>`:`<button class="btn exc" onclick="staffArchiveModal(${i})">Archiver / supprimer</button>`)+`<button class="btn" onclick="staffEditModal(${i})">Modifier</button>`:''}<button class="btn" onclick="closeModal();go('staff')">Tout le staff</button><button class="btn pri" onclick="closeModal()">Fermer</button></div>`,{drawer:true});
 }
 function fixPunch(i,v){const s=S.staff[i];if(!/^\d\d:\d\d$/.test(v||''))return;const old=s.in||'—';s.in=v;s.day=TODAY;
   const st=toMin(String(s.shift).split('-')[0]+':00');s.late=isNaN(st)?0:Math.max(0,toMin(v)-st);
@@ -1519,6 +1650,35 @@ function fixPunch(i,v){const s=S.staff[i];if(!/^\d\d:\d\d$/.test(v||''))return;c
 function justifyLate(i,v){const s=S.staff[i];s.justif=String(v||'').trim();
   (s.log=s.log||[]).push({t:hm(now()),x:s.justif?'Retard justifié par '+ROLES[S.role].name+' : '+s.justif:'Justification retirée par '+ROLES[S.role].name});
   toast(s.justif?'Retard justifié':'Justification retirée');render();staffDrawer(s.name)}
+/* Modifier : nom + contrat (Full time) — séparé du statut de présence du jour */
+function staffEditModal(i){if(S.role!=='owner')return toast('Réservé à la Direction');const s=S.staff[i];
+  modal(mh('Modifier '+esc(s.name))+`<div class="sb">
+   <label class="fld"><span>Nom</span><input id="sen" value="${esc(s.name)}"></label>
+   <label class="cbox"><input type="checkbox" id="sef" ${s.fullTime?'checked':''}><span><b>Full time (temps plein)</b><br><small class="muted">Statut contractuel. Ne change pas le pointage ni la présence du jour.</small></span></label>
+   <label class="fld"><span>Horaires du shift</span><input id="ses" value="${esc(s.shift||'')}" placeholder="08-20"></label>
+   <p class="small muted" style="margin:0">Renommer met à jour ses affectations (bookings, tâches) ; l'historique est conservé et l'ancien nom reste dans le journal. S'il se connecte à l'appli, le nom de son compte doit rester identique.</p>
+  </div><div class="sf"><button class="btn ghost" onclick="staffDrawer('${esc(s.name)}')">Annuler</button><button class="btn pri" onclick="staffSave(${i})">Enregistrer</button></div>`)}
+function staffSave(i){if(S.role!=='owner')return toast('Réservé à la Direction');const s=S.staff[i],old=s.name;
+  const n=$('#sen').value.trim().replace(/\s+/g,' '),ft=$('#sef').checked,sh=$('#ses').value.trim()||s.shift;
+  if(!n)return toast('Indique un nom');if(S.staff.some((x,j)=>j!==i&&norm(x.name)===norm(n)))return toast('Un membre porte déjà ce nom');
+  const ch=[];if(n!==old)ch.push('Nom : '+old+' → '+n);if(!!s.fullTime!==ft)ch.push(ft?'Passé en Full time':'Full time retiré (temps partiel)');if(sh!==s.shift)ch.push('Shift : '+s.shift+' → '+sh);
+  if(!ch.length){toast('Aucune modification');return staffDrawer(old)}
+  if(n!==old){S.bookings.forEach(b=>{if(b.guide===old){b.guide=n;logB(b,'Guide renommé : '+old+' → '+n)}});S.tasks.forEach(t=>{if(t.who===old)t.who=n});if(S.guideName===old)S.guideName=n;(s.aliases=s.aliases||[]).push(old)}
+  s.name=n;s.fullTime=ft;s.shift=sh;(s.log=s.log||[]).push({d:TODAY,t:hm(now()),x:ch.join(' · ')+' par '+ROLES[S.role].name});
+  toast('Fiche mise à jour');render();staffDrawer(n)}
+/* Archiver (jamais d'effacement de l'historique) ; suppression seulement si aucune trace */
+const staffFuture=s=>S.bookings.filter(b=>b.guide===s.name&&live(b)&&b.status!=='done'&&(b.date>TODAY||(b.date===TODAY&&['up','arrived','riding'].includes(b.status))));
+const staffTraces=s=>S.bookings.some(b=>b.guide===s.name)||(s.log||[]).length>0||S.tasks.some(t=>t.who===s.name)||!!s.in;
+function staffArchiveModal(i){if(S.role!=='owner')return toast('Réservé à la Direction');const s=S.staff[i],fut=staffFuture(s),tr=staffTraces(s);
+  modal(mh('Archiver '+esc(s.name)+' ?')+`<div class="sb">
+   ${fut.length?`<div class="note bad"><b>${fut.length} affectation(s) à venir</b> : réassigne-les avant ou après l'archivage.</div>${fut.map(b=>`<div class="row" style="cursor:pointer" onclick="openB('${b.id}')"><div class="grow"><b>${dmy(b.date)} ${b.time} · ${esc(b.client)}</b><small>${svcLabel(b)} · ${b.num}</small></div><span class="pill p-warn">Guide ${esc(s.name)}</span></div>`).join('')}`:'<div class="note ok">Aucune affectation à venir.</div>'}
+   <p class="small" style="margin:0">L'archivage retire ${esc(s.name)} du planning, des pointages et des listes de guides. Ses pointages, sorties et journaux restent consultables (Staff → Archivés).</p>
+  </div><div class="sf"><button class="btn ghost" onclick="staffDrawer('${esc(s.name)}')">Annuler</button>${tr?'':`<button class="btn" onclick="if(this.dataset.sure){staffDelete(${i})}else{this.dataset.sure=1;this.textContent='Confirmer la suppression définitive'}">Supprimer (aucun historique)</button>`}<button class="btn exc" onclick="staffArchive(${i})">Confirmer l'archivage</button></div>`)}
+function staffArchive(i){if(S.role!=='owner')return;const s=S.staff[i],fut=staffFuture(s);s.archived=true;s.archivedAt=TODAY;s.archivedBy=ROLES[S.role].name;if(['present','late','break'].includes(s.status))s.status='off';
+  (s.log=s.log||[]).push({d:TODAY,t:hm(now()),x:'Archivé par '+ROLES[S.role].name+(fut.length?' · '+fut.length+' affectation(s) à venir signalée(s)':'')});
+  toast(s.name+' archivé · historique conservé');render();staffDrawer(s.name)}
+function staffUnarchive(i){if(S.role!=='owner')return;const s=S.staff[i];s.archived=false;(s.log=s.log||[]).push({d:TODAY,t:hm(now()),x:'Réactivé par '+ROLES[S.role].name});toast(s.name+' réactivé');render();staffDrawer(s.name)}
+function staffDelete(i){if(S.role!=='owner')return;const s=S.staff[i];if(staffTraces(s))return toast('Ce membre a un historique : archive-le');S.staff.splice(i,1);closeModal();render();toast('Membre supprimé')}
 function punchIn(s){const st=toMin(String(s.shift).split('-')[0]+':00');const n=now();s.in=hm(n);s.day=TODAY;s.late=isNaN(st)?0:Math.max(0,n-st);s.status=s.late>5?'late':'present'}
 
 /* ---------- Mode démo : conversations WhatsApp d'exemple ---------- */

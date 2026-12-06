@@ -44,7 +44,9 @@ export const dubaiDate = (t = Date.now()) => new Date(t + TZ).toISOString().slic
 export const dubaiTime = (t = Date.now()) => new Date(t + TZ).toISOString().slice(11, 16);
 
 const fleetItems = (b) => Object.entries(b.items || {}).filter(([, q]) => q > 0);
-export const priceOf = (cat, m, d) => cat.ACT[m]?.p?.[d] ?? null;
+export const priceOf = (cat, m, d) => { const v = cat.ACT[m]?.p?.[d]; return v === '' || v == null ? null : +v; };
+/** « 30 min », « 1 h », « 1 h 30 » */
+export const durLbl = (m) => { m = Math.round(+m || 0); const h = Math.floor(m / 60), mi = m % 60; return h ? h + ' h' + (mi ? ' ' + String(mi).padStart(2, '0') : '') : mi + ' min'; };
 const unitOf = (cat, b, m) => b.unit?.[m] ?? priceOf(cat, m, b.dur) ?? 0;
 const sPrice = (cat, b, k) => b.sunit?.[k] ?? cat.SAFARI[k]?.[1] ?? 0;
 const oPrice = (cat, b, k) => b.oprice?.[k] ?? cat.OPTIONS[k]?.[1] ?? 0;
@@ -87,7 +89,7 @@ export function agentMsg(cat, b, agent) {
     '*Booking confirmé – Wild Adventures*', b.num,
     'Client : ' + b.client,
     'Date : ' + fmtLong(b.date) + ' à ' + b.time,
-    'Activité : ' + svcLabel(cat, b) + (fleetItems(b).length ? ' (' + (b.dur === 120 ? '2 h' : '1 h') + ')' : '') + (c.disc ? ' (remise member −' + cat.CFG.member + ' %)' : ''),
+    'Activité : ' + svcLabel(cat, b) + (fleetItems(b).length ? ' (' + durLbl(b.dur || 60) + ')' : '') + (c.disc ? ' (remise member −' + cat.CFG.member + ' %)' : ''),
     'Prix activités : ' + aed(c.actNet),
     ...((b.options || []).length ? ['Options (sans commission) : ' + b.options.map((k) => cat.OPTIONS[k]?.[0] || k).join(', ')] : []),
     'Commission ' + c.pct + ' % : ' + aed(c.agentPart),

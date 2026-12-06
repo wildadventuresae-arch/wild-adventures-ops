@@ -24,7 +24,7 @@ export function makeClaude({ apiKey = process.env.ANTHROPIC_API_KEY, model = pro
 }
 
 function catalogText(cat) {
-  const acts = Object.entries(cat.ACT).map(([k, a]) => `- ${k}: ${a.name} (${a.tier}) — 1h ${a.p[60]} AED, 2h ${a.p[120] ?? 'n/a'} AED`).join('\n');
+  const acts = Object.entries(cat.ACT).filter(([, a]) => !a.off).map(([k, a]) => `- ${k}: ${a.name} (${a.tier}) — ${[[30, '30min'], [60, '1h'], [120, '2h']].filter(([d]) => a.p?.[d] != null && a.p[d] !== '').map(([d, l]) => l + ' ' + a.p[d] + ' AED').join(', ') || 'price on request'}`).join('\n');
   const saf = Object.entries(cat.SAFARI).map(([k, [n, p]]) => `- ${k}: ${n} — ${p} AED`).join('\n');
   const opt = Object.entries(cat.OPTIONS).map(([k, [n, p]]) => `- ${k}: ${n} — ${p} AED`).join('\n');
   return `Vehicles (code: name — price per vehicle):\n${acts}\nDesert safari (per person unless private car):\n${saf}\nOptions (extras):\n${opt}\nAll buggies include refreshment, protection, music and sandboard. Quads/bikes include refreshment and protection. Minimum driver age 16. Base: Wild Adventures, Al Badayer (Dubai).`;
