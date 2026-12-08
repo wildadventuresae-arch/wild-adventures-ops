@@ -1,3 +1,4 @@
+import { brand, bt } from './brand.js';
 // Cœur de l'automatisation WhatsApp.
 // deps = { db, wa, claude, cal, now() } : injectés pour pouvoir tout tester sans réseau.
 import crypto from 'node:crypto';
@@ -64,7 +65,7 @@ async function handleKeywords(m, conv, cat, d) {
     await db.put('booking', b.id, b);
     return { action: 'web_confirm', bookingId: b.id };
   }
-  if (CHECKIN_RE.test(m.text) && /wild/i.test(m.text)) {
+  if (CHECKIN_RE.test(m.text) && m.text.toLowerCase().includes(brand().name.split(' ')[0].toLowerCase())) {
     const today = dubaiDate(d.now());
     const b = (await db.list('booking', { 'data->>date': 'eq.' + today })).find((x) => digits(x.phone) === digits(m.from) && !['cancelled', 'noshow', 'draft'].includes(x.status));
     if (b) {
@@ -242,7 +243,7 @@ export async function confirmBooking(id, { notify = true, by = '' } = {}, d) {
       const lang = conv.lang || b.lang || 'en';
       const text = ag ? agentMsg(cat, b, ag) : tx(lang).confirm({ name: firstName(b.client), date: fmtLong(b.date, lang), time: b.time, activity: svcLabel(cat, b), options: (b.options || []).map((k) => cat.OPTIONS[k]?.[0]).join(', '), rest: c.rest, restTxt: aed(c.rest) });
       const template = ag
-        ? { name: TEMPLATE_NAMES.agent, lang: 'fr', params: [ag.name, b.num, b.client, fmtLong(b.date), b.time, svcLabel(cat, b), aed(c.agentPart), c.agentOwes > 0.01 ? 'À reverser à Wild : ' + aed(c.agentOwes) : c.agentOwes < -0.01 ? 'Wild vous doit : ' + aed(-c.agentOwes) : 'Réglé'] }
+        ? { name: TEMPLATE_NAMES.agent, lang: 'fr', params: [ag.name, b.num, b.client, fmtLong(b.date), b.time, svcLabel(cat, b), aed(c.agentPart), c.agentOwes > 0.01 ? bt('À reverser à Wild : ') + aed(c.agentOwes) : c.agentOwes < -0.01 ? 'Wild vous doit : ' + aed(-c.agentOwes) : 'Réglé'] }
         : { name: TEMPLATE_NAMES.confirm, lang, params: [firstName(b.client) || 'there', fmtLong(b.date, lang), b.time, svcLabel(cat, b), c.rest > 0 ? aed(c.rest) : '0 AED'] };
       try {
         const r = await d.wa.send(to, text, { lastInAt: conv.lastInAt, template });

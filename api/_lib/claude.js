@@ -1,3 +1,4 @@
+import { brand } from './brand.js';
 // Agent IA (Claude) : lit les messages WhatsApp et renvoie une décision structurée.
 // Appel direct de l'API Messages, sans dépendance.
 
@@ -34,7 +35,7 @@ function decideSystem(ctx) {
   const who = ctx.role === 'agent'
     ? `The sender is a registered PARTNER AGENT: "${ctx.agent.name}" (commission ${ctx.agent.pct}%). Agents send bookings for their own customers. Be brief and professional. The agent may give the price they sold and the amount the customer paid them ("paid_to_agent"). Customer phone is optional.`
     : `The sender is a DIRECT CUSTOMER (no agent, no commission). Their WhatsApp name is "${ctx.name || 'unknown'}" and their phone is the sender number. Be warm and welcoming.`;
-  return `You are the WhatsApp booking assistant of Wild Adventures, a desert activities company in Dubai (buggies, quads, dirt bikes, desert safaris).
+  return `You are the WhatsApp booking assistant of ${brand().name}, a desert activities company in Dubai (buggies, quads, dirt bikes, desert safaris).
 ${who}
 Today in Dubai: ${ctx.today} (${ctx.weekday}), current time ${ctx.time}.
 
@@ -97,7 +98,7 @@ function decideTool(cat) {
 }
 
 function feedbackSystem(ctx) {
-  return `You read a customer's answer to "How was your experience with Wild Adventures today?" (desert buggy/quad/safari tour in Dubai).
+  return `You read a customer's answer to "How was your experience with ${brand().name} today?" (desert buggy/quad/safari tour in Dubai).
 Classify the sentiment: positive (happy, great, amazing, thumbs up…), neutral (ok, fine, mixed), negative (problem, unhappy, complaint).
 Write a short reply in the customer's language (${ctx.lang || 'detect it'}): if positive, thank them warmly (do NOT include any link, it is added automatically); if neutral or negative, apologise sincerely and say the manager will contact them personally. 1–3 lines, no markdown.`;
 }

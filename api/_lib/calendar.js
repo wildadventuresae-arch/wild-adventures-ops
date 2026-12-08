@@ -2,6 +2,7 @@
 // L'agenda doit être partagé avec l'adresse e-mail du compte de service ("Modifier les événements").
 import crypto from 'node:crypto';
 import { calc, svcLabel, durOf, gearLines, aed } from './catalog.js';
+import { bt } from './brand.js';
 
 const b64u = (s) => Buffer.from(s).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 
@@ -31,7 +32,7 @@ export function eventBody(cat, b, agents = {}) {
   ];
   return {
     summary: `${b.client} · ${svcLabel(cat, b)}${b.member ? ' · member' : ''}`,
-    location: 'Wild Adventures, Al Badayer',
+    location: bt('Wild Adventures, Al Badayer'),
     description: lines.join('\n'),
     start: { dateTime: addMin(b.date, b.time, 0), timeZone: 'Asia/Dubai' },
     end: { dateTime: addMin(b.date, b.time, durOf(b)), timeZone: 'Asia/Dubai' },

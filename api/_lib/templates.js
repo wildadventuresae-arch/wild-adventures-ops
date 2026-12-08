@@ -5,6 +5,7 @@ export const TEMPLATE_NAMES = {
   agent: process.env.WA_TPL_AGENT || 'wa_agent_booking',
   feedback: process.env.WA_TPL_FEEDBACK || 'wa_feedback_request',
 };
+import { bt } from './brand.js';
 
 const T = {
   confirm: {
@@ -30,7 +31,7 @@ export function templateDefs(langs = ['en', 'fr']) {
     if (!T[key][lang]) continue;
     out.push({
       name: TEMPLATE_NAMES[key], language: lang, category: 'UTILITY',
-      components: [{ type: 'BODY', text: T[key][lang], example: { body_text: [T[key].ex] } }],
+      components: [{ type: 'BODY', text: bt(T[key][lang]), example: { body_text: [T[key].ex.map((x) => bt(x))] } }],
     });
   }
   return out;

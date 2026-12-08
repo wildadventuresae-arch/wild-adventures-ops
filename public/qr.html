@@ -28,10 +28,16 @@
   <button onclick="print()">Imprimer</button>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="/brand.js"></script>
 <script>
-  var link = 'https://wa.me/971563331185?text=' + encodeURIComponent("Hi Wild Adventures! I'm at the camp 🏜️ (check-in)");
-  var q = qrcode(0, 'M'); q.addData(link, 'Byte'); q.make();
-  document.getElementById('qr').innerHTML = q.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+  function draw(){
+    var num = BRAND.whatsapp || '';
+    if (BRAND.custom) document.querySelector('.n').textContent = num ? 'WhatsApp +' + num : '';
+    var link = 'https://wa.me/' + num + '?text=' + encodeURIComponent(brandText("Hi Wild Adventures! I'm at the camp 🏜️ (check-in)"));
+    var q = qrcode(0, 'M'); q.addData(link, 'Byte'); q.make();
+    document.getElementById('qr').innerHTML = num ? q.createSvgTag({ cellSize: 8, margin: 2, scalable: true }) : 'Numéro WhatsApp non configuré (BRAND_WHATSAPP).';
+  }
+  fetch('/api/public-config', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (c) { if (c && c.brand) applyBrand(c.brand); }).catch(function () {}).then(draw);
 </script>
 </body>
 </html>

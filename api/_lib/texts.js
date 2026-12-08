@@ -1,5 +1,6 @@
 // Messages fixes envoyés aux clients, dans leur langue (détectée par l'agent IA).
 // Les réponses de conversation sont rédigées par l'agent IA ; ceux-ci sont les messages "officiels".
+import { bt } from './brand.js';
 
 const T = {
   en: {
@@ -37,4 +38,7 @@ const T = {
 };
 
 export const LANGS = Object.keys(T);
-export const tx = (lang) => T[LANGS.includes(lang) ? lang : 'en'];
+export const tx = (lang) => {
+  const t = T[LANGS.includes(lang) ? lang : 'en'];
+  return Object.fromEntries(Object.entries(t).map(([k, f]) => [k, (...a) => bt(f(...a))]));
+};

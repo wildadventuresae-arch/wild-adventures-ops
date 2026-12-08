@@ -426,8 +426,8 @@ VIEWS.dashboard=()=>{
 };
 /* ---------- Onglet Booking : vue du jour, cartes alignées ---------- */
 const waUrl=(p,t)=>'https://wa.me/'+digits(p)+'?text='+encodeURIComponent(t);
-const relanceMsg=b=>'Bonjour '+b.client+', ici Wild Adventures. Votre activité ('+svcLabel(b)+') était prévue à '+b.time+'. Êtes-vous en route ? Nous vous attendons à Al Badayer.';
-const reviewMsg=b=>'Bonjour '+b.client+", merci d'avoir choisi Wild Adventures ! Si vous avez apprécié votre sortie, un petit avis Google nous aiderait beaucoup.";
+const relanceMsg=b=>brandText('Bonjour '+b.client+', ici Wild Adventures. Votre activité ('+svcLabel(b)+') était prévue à '+b.time+'. Êtes-vous en route ? Nous vous attendons à Al Badayer.');
+const reviewMsg=b=>brandText('Bonjour '+b.client+", merci d'avoir choisi Wild Adventures ! Si vous avez apprécié votre sortie, un petit avis Google nous aiderait beaucoup.");
 function chipsHtml(b){
   const fl=fleetItems(b).map(([m,q])=>`<span class="ci cm">${esc(ACT[m].short)}${q>1?' ×'+q:''} · ${durLbl(b.dur)}<i>${aed(unitOf(b,m)*q)}</i></span>`);
   const sf=Object.entries(b.safari).filter(([,q])=>q).map(([k,q])=>`<span class="ci cm">${esc(SAFARI[k][0])} ×${q}<i>${aed(sPrice(b,k)*q)}</i></span>`);
@@ -967,8 +967,8 @@ function openB(id){
    ${live(b)&&b.status!=='done'?`<div class="acts" style="justify-content:flex-end"><button class="btn exc" onclick="cancelModal('${b.id}')">Annuler le booking</button>${c.paid>0?`<button class="btn exc" onclick="refundModal('${b.id}')">Rembourser</button>`:''}</div>`:''}
   </div>`,{drawer:true});
 }
-function agentMsg(b){const c=calc(b);return ['*Booking confirmé – Wild Adventures*',b.num,'Client : '+b.client,'Date : '+fmtLong(b.date)+' à '+b.time,'Activité : '+svcLabel(b)+(fleetItems(b).length?' ('+durLbl(b.dur)+')':'')+(c.disc?' (remise member −'+CFG.member+' %)':''),'Prix activités : '+aed(c.actNet),...(b.options.length?['Options (sans commission) : '+b.options.map(k=>OPTIONS[k][0]).join(', ')]:[]),'Commission '+c.pct+' % : '+aed(c.agentPart),'Payé à l\'agent : '+aed(c.paidAgent),c.agentOwes>0.01?'À reverser à Wild : '+aed(c.agentOwes):c.agentOwes<-0.01?'Wild vous doit : '+aed(-c.agentOwes):'Solde : réglé','Reste à payer sur place : '+aed(c.rest),'Lieu : Wild Adventures, Al Badayer'].join('\n')}
-function gcal(b){const s=Date.parse(b.date+'T'+b.time+':00Z')-TZ;const f=e=>new Date(e).toISOString().replace(/[-:]/g,'').slice(0,15)+'Z';return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent(b.time+' '+b.client+' · '+svcLabel(b))+'&dates='+f(s)+'/'+f(s+durOf(b)*6e4)+'&ctz=Asia/Dubai&location='+encodeURIComponent('Wild Adventures, Al Badayer')+'&details='+encodeURIComponent(b.num+'\n'+b.phone)}
+function agentMsg(b){const c=calc(b);return brandText(['*Booking confirmé – Wild Adventures*',b.num,'Client : '+b.client,'Date : '+fmtLong(b.date)+' à '+b.time,'Activité : '+svcLabel(b)+(fleetItems(b).length?' ('+durLbl(b.dur)+')':'')+(c.disc?' (remise member −'+CFG.member+' %)':''),'Prix activités : '+aed(c.actNet),...(b.options.length?['Options (sans commission) : '+b.options.map(k=>OPTIONS[k][0]).join(', ')]:[]),'Commission '+c.pct+' % : '+aed(c.agentPart),'Payé à l\'agent : '+aed(c.paidAgent),c.agentOwes>0.01?'À reverser à Wild : '+aed(c.agentOwes):c.agentOwes<-0.01?'Wild vous doit : '+aed(-c.agentOwes):'Solde : réglé','Reste à payer sur place : '+aed(c.rest),'Lieu : Wild Adventures, Al Badayer'].join('\n'))}
+function gcal(b){const s=Date.parse(b.date+'T'+b.time+':00Z')-TZ;const f=e=>new Date(e).toISOString().replace(/[-:]/g,'').slice(0,15)+'Z';return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent(b.time+' '+b.client+' · '+svcLabel(b))+'&dates='+f(s)+'/'+f(s+durOf(b)*6e4)+'&ctz=Asia/Dubai&location='+encodeURIComponent(brandText('Wild Adventures, Al Badayer'))+'&details='+encodeURIComponent(b.num+'\n'+b.phone)}
 function noShow(id){calSync(id);const b=bk(id);b.status='noshow';b.vehicles=[];logB(b,'Client absent');closeModal();render();toast('Marqué absent')}
 function quickPay(){
   const list=todayB().filter(b=>live(b)&&calc(b).rest>0).sort((a,b)=>a.time.localeCompare(b.time));const st=S.storage.filter(stDue);
@@ -1523,7 +1523,7 @@ async function waSend(){const c=waConv(S.waSel),t=$('#waText').value.trim();if(!
 async function uploadGoogleKey(inp){const f=inp.files&&inp.files[0];const el=document.getElementById('gkState');if(!f||!el)return;el.textContent='Vérification de la clé…';
   try{const json=await f.text();const r=await STORE.api('/api/google-key',{json});el.innerHTML='✅ Connecté à l\'agenda « '+esc(r.calendar||'')+' ». Tu peux supprimer le fichier de ton ordinateur.';STORE.features.calendar=true;}
   catch(e){el.textContent='❌ '+e.message}finally{inp.value=''}}
-const WA_BUSINESS='971563331185';
+
 const b64ToBytes=s=>{const p='='.repeat((4-s.length%4)%4);const b=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(b,c=>c.charCodeAt(0))};
 // Étape atteinte gardée sur l'appareil : si l'iPhone ferme l'appli pendant l'activation, on sait où elle s'est arrêtée.
 const pushStep=(t)=>{try{localStorage.setItem('wa_push_step',new Date().toISOString().slice(11,16)+' · '+t)}catch(e){}};

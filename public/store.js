@@ -46,7 +46,8 @@
 
   S.boot = async function () {
     let cfg = null;
-    try { const r = await fetch('/api/public-config', { cache: 'no-store' }); if (r.ok) cfg = await r.json(); } catch (e) { /* hors ligne ou fichier local */ }
+    try { const r = await fetch('/api/public-config', { cache: 'no-store' }); cfg = await r.json(); } catch (e) { /* hors ligne ou fichier local */ }
+    if (cfg && cfg.brand && window.applyBrand) window.applyBrand(cfg.brand);
     if (!cfg || !cfg.supabaseUrl || !window.supabase) { S.demo = true; return { demo: true }; }
     S.features = cfg.features || {};
     S.sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });

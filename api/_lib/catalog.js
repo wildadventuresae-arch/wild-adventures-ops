@@ -1,3 +1,4 @@
+import { bt } from './brand.js';
 // Catalogue et calculs partagés côté serveur.
 // La source de vérité est le document "config" enregistré par l'appli (Réglages).
 // Ces valeurs par défaut ne servent que si l'appli n'a encore rien enregistré.
@@ -85,7 +86,7 @@ export { fmtLong };
 // Message récap pour l'agent (mêmes lignes que dans l'appli).
 export function agentMsg(cat, b, agent) {
   const c = calc(cat, b);
-  return [
+  return bt([
     '*Booking confirmé – Wild Adventures*', b.num,
     'Client : ' + b.client,
     'Date : ' + fmtLong(b.date) + ' à ' + b.time,
@@ -97,5 +98,5 @@ export function agentMsg(cat, b, agent) {
     c.agentOwes > 0.01 ? 'À reverser à Wild : ' + aed(c.agentOwes) : c.agentOwes < -0.01 ? 'Wild vous doit : ' + aed(-c.agentOwes) : 'Solde : réglé',
     'Reste à payer sur place : ' + aed(c.rest),
     'Lieu : Wild Adventures, Al Badayer',
-  ].join('\n');
+  ].join('\n'));
 }

@@ -1,3 +1,4 @@
+import { brand } from './_lib/brand.js';
 // Notifications téléphone : clé publique (GET-like via action) et abonnement de l'appareil.
 import { readJson, send, fail, requireStaff } from './_lib/http.js';
 import { makeDb } from './_lib/db.js';
@@ -13,9 +14,9 @@ export default async function handler(req, res) {
     if (action === 'subscribe') {
       if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) return send(res, 400, { error: 'abonnement invalide' });
       await saveSubscription(db, subscription, user.name);
-      return send(res, 200, { ok: true, ...(await notifyAll(db, { title: 'Wild Adventures Ops', body: 'Notifications activées sur cet appareil ✅', tag: 'test' })) });
+      return send(res, 200, { ok: true, ...(await notifyAll(db, { title: brand().name + ' Ops', body: 'Notifications activées sur cet appareil ✅', tag: 'test' })) });
     }
-    if (action === 'test') return send(res, 200, await notifyAll(db, { title: 'Wild Adventures Ops', body: 'Test de notification ✅', tag: 'test' }));
+    if (action === 'test') return send(res, 200, await notifyAll(db, { title: brand().name + ' Ops', body: 'Test de notification ✅', tag: 'test' }));
     return send(res, 400, { error: 'action inconnue' });
   } catch (e) { return fail(res, e); }
 }
