@@ -31,7 +31,7 @@
     if (!b || !b.custom || B.custom) return;
     Object.assign(B, b);
     document.title = brandText(document.title);
-    setLink('manifest', '/api/manifest'); setLink('icon', B.icon); setLink('apple-touch-icon', B.icon);
+    setLink('manifest', '/api/public-config?manifest=1'); setLink('icon', B.icon); setLink('apple-touch-icon', B.icon);
     if (B.color) {
       var r = document.documentElement.style;
       r.setProperty('--accent', B.color); r.setProperty('--accent-soft', 'color-mix(in srgb, ' + B.color + ' 18%, #fff)');
