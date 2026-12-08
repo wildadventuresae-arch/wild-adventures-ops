@@ -1,10 +1,24 @@
-// Tous les jours à 20 h (Dubaï) : message de suivi aux clients dont le tour est terminé.
-import { send, fail, makeDeps } from './_lib/http.js';
+// Tâches planifiées.
+// - Sans paramètre : tous les jours à 20 h (Dubaï), message de suivi aux clients dont le tour est terminé.
+// - ?job=mail : relève la boîte de réservation par e-mail (MAIL_IMAP_*) et crée les bookings « à valider ».
+//   Appelée par la planification (CRON_SECRET) ou depuis l'appli (session Direction / manager / réception).
+//   (Même fichier pour rester sous la limite de 12 fonctions de l'offre gratuite Vercel.)
+import { send, fail, makeDeps, requireStaff } from './_lib/http.js';
 import { runFeedback } from './_lib/agent.js';
+import { runMailSync, mailStatus } from './_lib/mail.js';
+
+const cronOk = (req) => !!process.env.CRON_SECRET && req.headers.authorization === 'Bearer ' + process.env.CRON_SECRET;
 
 export default async function handler(req, res) {
-  if (process.env.CRON_SECRET && req.headers.authorization !== 'Bearer ' + process.env.CRON_SECRET) return send(res, 401, { error: 'non autorisé' });
+  const job = (/[?&]job=([a-z]+)/.exec(req.url || '') || [])[1] || 'feedback';
   try {
+    if (job === 'mail' || job === 'mailstatus') {
+      const d = makeDeps();
+      if (!cronOk(req)) await requireStaff(req, d.db);
+      if (job === 'mailstatus') return send(res, 200, await mailStatus(d.db));
+      return send(res, 200, await runMailSync(d));
+    }
+    if (process.env.CRON_SECRET && !cronOk(req)) return send(res, 401, { error: 'non autorisé' });
     const d = makeDeps();
     if (!d.wa) return send(res, 200, { skipped: 'WhatsApp non configuré' });
     // Sans agent IA, personne ne trierait les réponses ni n'enverrait le lien d'avis au bon moment : on n'envoie pas la question.

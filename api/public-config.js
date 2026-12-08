@@ -4,6 +4,7 @@
 import { makeDb } from './_lib/db.js';
 import { loadServiceAccount } from './_lib/calendar.js';
 import { brand } from './_lib/brand.js';
+import { mailConfig } from './_lib/mail.js';
 
 function manifest(res) {
   const b = brand();
@@ -30,6 +31,6 @@ export default async function handler(req, res) {
   res.statusCode = 200;
   res.end(JSON.stringify({
     supabaseUrl: url, supabaseAnonKey: key, brand: brand(),
-    features: { whatsapp: !!(process.env.WA_TOKEN && process.env.WA_PHONE_NUMBER_ID), calendar: !!(googleKey && process.env.GOOGLE_CALENDAR_ID), ai: !!process.env.ANTHROPIC_API_KEY, web: !!process.env.WEB_BOOKING_SECRET },
+    features: { whatsapp: !!(process.env.WA_TOKEN && process.env.WA_PHONE_NUMBER_ID), calendar: !!(googleKey && process.env.GOOGLE_CALENDAR_ID), ai: !!process.env.ANTHROPIC_API_KEY, web: !!process.env.WEB_BOOKING_SECRET, mail: !!mailConfig(), mailBox: mailConfig() ? mailConfig().user : '' },
   }));
 }

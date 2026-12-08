@@ -21,6 +21,7 @@ export function makeClaude({ apiKey = process.env.ANTHROPIC_API_KEY, model = pro
   return {
     decide: (ctx) => tool(decideSystem(ctx), toMessages(ctx), decideTool(ctx.cat)),
     classifyFeedback: (ctx) => tool(feedbackSystem(ctx), [{ role: 'user', content: ctx.text }], FEEDBACK_TOOL),
+    readEmail: (ctx) => tool(emailSystem(ctx), [{ role: 'user', content: emailContent(ctx.mail) }], emailTool()),
   };
 }
 
@@ -116,3 +117,57 @@ const FEEDBACK_TOOL = {
     required: ['sentiment', 'language', 'reply'],
   },
 };
+
+// Lecture d'un e-mail de réservation (site, GetYourGuide, Viator…) : rien n'est envoyé au client, l'équipe valide.
+function emailSystem(ctx) {
+  return `You read e-mails received by ${brand().name}, a desert activities company in Dubai (buggies, quads, dirt bikes, desert safaris), and extract booking information into the read_email tool.
+Today in Dubai: ${ctx.today}.
+
+${catalogText(ctx.cat)}
+
+Rules:
+1. kind: "new_booking" for a new reservation/order confirmation, "modification" if an existing booking changes, "cancellation" if it is cancelled, "not_booking" for anything else (newsletters, invoices from suppliers, reviews, payouts, marketing, questions).
+2. source: who sent the booking (website, getyourguide, viator, tripadvisor, klook, headout, musement, civitatis, other).
+3. ref: the booking/order reference exactly as written (e.g. GYG6A2B9XYZ, BR-123456789, order number).
+4. Map the product to catalog codes in items (vehicles) or safari (per person). Only use codes from the catalog. If you cannot map it with confidence, leave items empty and describe the product in product_label.
+5. Dates YYYY-MM-DD, times HH:MM 24h (Dubai time). duration_hours 1 unless 2 hours (or 30 minutes → 0.5) is stated.
+6. total_price = price paid or to be paid by the customer for this booking, in the stated currency. net_amount = amount the company will receive from the platform, if stated. paid = true only if the e-mail says it is already paid (online payment / prepaid platform booking).
+7. Never invent anything: leave a field out when it is not in the e-mail.`;
+}
+
+function emailContent(m) {
+  return `From: ${m.from}\nReply-To: ${m.replyTo || ''}\nSubject: ${m.subject}\nDate: ${m.date}\n\n${String(m.text || '').slice(0, 12000)}`;
+}
+
+function emailTool() {
+  return {
+    name: 'read_email',
+    description: 'Record what this e-mail contains.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['new_booking', 'modification', 'cancellation', 'not_booking'] },
+        source: { type: 'string' },
+        ref: { type: 'string' },
+        client_name: { type: 'string' },
+        client_phone: { type: 'string' },
+        client_email: { type: 'string' },
+        date: { type: 'string', description: 'YYYY-MM-DD' },
+        time: { type: 'string', description: 'HH:MM 24h' },
+        duration_hours: { type: 'number', enum: [0.5, 1, 2] },
+        items: { type: 'array', items: { type: 'object', properties: { code: { type: 'string' }, qty: { type: 'integer' } }, required: ['code', 'qty'] } },
+        safari: { type: 'object', description: 'safari code -> number of people (or 1 for a private car)', additionalProperties: { type: 'integer' } },
+        guests: { type: 'integer' },
+        product_label: { type: 'string', description: 'Product/option name as written in the e-mail' },
+        total_price: { type: 'number' },
+        net_amount: { type: 'number' },
+        currency: { type: 'string' },
+        paid: { type: 'boolean' },
+        pickup: { type: 'string' },
+        language: { type: 'string' },
+        notes: { type: 'string', description: 'Special requests or anything the team must know, short' },
+      },
+      required: ['kind'],
+    },
+  };
+}
