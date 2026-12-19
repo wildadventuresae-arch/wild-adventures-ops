@@ -56,7 +56,7 @@ const oPrice = (cat, b, k) => b.oprice?.[k] ?? cat.OPTIONS[k]?.[1] ?? 0;
 export function calc(cat, b) {
   const act = r2(fleetItems(b).reduce((s, [m, q]) => s + unitOf(cat, b, m) * q, 0)
     + Object.entries(b.safari || {}).reduce((s, [k, q]) => s + sPrice(cat, b, k) * q, 0));
-  const disc = b.member ? r2(act * cat.CFG.member / 100) : 0;
+  const disc = b.member ? r2(act * (b.memberPct ?? cat.CFG.member) / 100) : 0;
   const actNet = r2(act - disc);
   const opt = r2((b.options || []).reduce((s, k) => s + oPrice(cat, b, k), 0));
   const total = r2(actNet + opt);

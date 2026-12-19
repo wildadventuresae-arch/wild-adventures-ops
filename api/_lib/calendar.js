@@ -80,6 +80,8 @@ export function makeCalendar({ sa = process.env.GOOGLE_SERVICE_ACCOUNT, calendar
       return (await call('POST', '', body)).id;
     },
     async remove(eventId) { if (eventId) await call('DELETE', '/' + encodeURIComponent(eventId)); },
+    // Lecture des événements (import des bookings saisis directement dans Google Agenda)
+    async list(params = {}) { const q = new URLSearchParams(params).toString(); return call('GET', '?' + q); },
     // Diagnostic : connexion Google + droit d'écrire dans l'agenda
     async check() {
       const r = await fetchImpl(`https://www.googleapis.com/calendar/v3/users/me/calendarList/${encodeURIComponent(calendarId)}`, { headers: { Authorization: 'Bearer ' + (await auth()) } });
@@ -121,5 +123,6 @@ export function lazyCalendar(db, { fetchImpl = fetch } = {}) {
     upsert: async (...a) => (await get()).upsert(...a),
     remove: async (...a) => (await get()).remove(...a),
     check: async () => (await get()).check(),
+    list: async (...a) => (await get()).list(...a),
   };
 }
