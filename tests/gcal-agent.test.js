@@ -71,3 +71,16 @@ test('portail agent : lecture sans montants, arrivé / problème, mauvaise clé 
   assert.equal(b.agentProblem.open, true); assert.equal(b.agentSignals.length, 2);
   assert.equal((await get(key)).bookings[0].status.k, 'arrived');
 });
+
+test('événement réel saisi depuis un agenda en heure de Tunis : heure, modèle, quantité, durée, prix', async () => {
+  const db = memDb({ doc: { config: {} } });
+  const desc = 'Maverick R · 4 seats · 2 hours\n 2026-12-19 \n· 20:00 \n· 3 vehicle(s) \n· Transport: own way to the camp \n· −20% discount \nsandboarding \nTotal AED 8,640\n\nPayer déjà par lien 1728 AED';
+  const e = { id: 'real1', status: 'confirmed', summary: '3 R4 seat  2 h tour', description: desc, start: { dateTime: '2026-12-19T20:00:00+01:00', timeZone: 'Africa/Tunis' }, end: { dateTime: '2026-12-19T21:00:00+01:00', timeZone: 'Africa/Tunis' }, organizer: { email: 'x@gmail.com' } };
+  const d = { db, cal: { list: async () => ({ items: [e] }) }, now: () => NOW, claude: null };
+  const r = await runCalImport(d);
+  assert.equal(r.created, 1);
+  const b = (await db.list('booking'))[0];
+  assert.equal(b.time, '20:00'); assert.equal(b.date, '2026-12-19');
+  assert.deepEqual(b.items, { MR4: 3 }); assert.equal(b.dur, 120); assert.equal(b.unit.MR4, 2880);
+  assert.equal(b.phone, ''); assert.equal(b.client, 'Client à préciser');
+});
