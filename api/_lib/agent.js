@@ -83,7 +83,7 @@ export async function handleIncoming(m, d) {
   const db = d.db;
   if (await db.get('wa_msg', m.id)) return { action: 'duplicate' }; // Meta peut renvoyer le même webhook
   const cat = await loadCat(db);
-  await logMsg(db, d, { phone: m.from, dir: 'in', text: m.text || `[${m.type}]`, by: 'contact', waId: m.id });
+  await logMsg(db, d, { phone: m.from, dir: 'in', text: m.type === 'edit' ? '✏️ ' + (m.text || '(message modifié)') : m.text || `[${m.type}]`, by: 'contact', waId: m.id });
 
   const conv = (await db.get('wa_conv', digits(m.from))) || newConv(m.from);
   const agent = (await db.list('agent')).find((a) => a.phone && digits(a.phone) === digits(m.from)) || null;
@@ -98,6 +98,9 @@ export async function handleIncoming(m, d) {
   // Messages préparés (bouton de la page de confirmation du site, QR code d'accueil) : réponse automatique, même sans l'agent IA.
   const auto = await handleKeywords(m, conv, cat, d);
   if (auto) { await db.put('wa_conv', conv.id, conv); return auto; }
+
+  // Message modifié par le client : on garde le nouveau texte, sans relancer de réponse (il a déjà eu la sienne)
+  if (m.type === 'edit') { await db.put('wa_conv', conv.id, conv); return { action: 'edited' }; }
 
   const humanActive = conv.human || (conv.humanUntil && conv.humanUntil > iso(d));
   if (!cat.CFG.aiOn || !d.claude || humanActive) { await db.put('wa_conv', conv.id, conv); return { action: 'logged' }; }

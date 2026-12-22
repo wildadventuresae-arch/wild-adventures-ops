@@ -18,10 +18,11 @@ export function parseWebhook(body) {
       const v = ch.value || {};
       const names = Object.fromEntries((v.contacts || []).map((c) => [c.wa_id, c.profile?.name || '']));
       for (const m of v.messages || []) {
-        if (['reaction', 'unsupported', 'system'].includes(m.type)) continue; // un emoji en réaction n'appelle pas de réponse
+        if (['reaction', 'unsupported', 'system', 'revoke'].includes(m.type)) continue; // un emoji en réaction n'appelle pas de réponse
         const text = m.type === 'text' ? m.text?.body
           : m.type === 'button' ? m.button?.text
           : m.type === 'interactive' ? (m.interactive?.button_reply?.title || m.interactive?.list_reply?.title)
+          : m.type === 'edit' ? (m.edit?.message?.text?.body || '')
           : '';
         messages.push({ id: m.id, from: m.from, name: names[m.from] || '', type: m.type, text: (text || '').trim(), ts: +m.timestamp * 1000 || Date.now() });
       }

@@ -84,3 +84,10 @@ test('événement réel saisi depuis un agenda en heure de Tunis : heure, modèl
   assert.deepEqual(b.items, { MR4: 3 }); assert.equal(b.dur, 120); assert.equal(b.unit.MR4, 2880);
   assert.equal(b.phone, ''); assert.equal(b.client, 'Client à préciser');
 });
+
+test('WhatsApp : un message modifié par le client ne déclenche pas « écrivez en texte »', async () => {
+  const { parseWebhook } = await import('../api/_lib/whatsapp.js');
+  const r = parseWebhook({ entry: [{ changes: [{ value: { messages: [{ id: 'w1', from: '971501', type: 'edit', timestamp: '1', edit: { message: { type: 'text', text: { body: 'budget 300 AED' } } } }, { id: 'w2', from: '971501', type: 'revoke', timestamp: '1' }] } }] }] });
+  assert.equal(r.messages.length, 1);
+  assert.equal(r.messages[0].text, 'budget 300 AED');
+});
