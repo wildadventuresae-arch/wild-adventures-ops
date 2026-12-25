@@ -109,7 +109,7 @@ function catalogText(cat) {
 function decideSystem(ctx, note) {
   const who = ctx.role === 'agent'
     ? `The sender is a registered PARTNER AGENT: "${ctx.agent.name}" (commission ${ctx.agent.pct}%). Agents send bookings for their own customers. Be brief and professional. The agent may give the price they sold (unit_price) and the amount the customer paid them (paid_to_agent). The customer phone is optional.`
-    : `The sender is not a registered partner agent. Their WhatsApp name is "${ctx.name || 'unknown'}" and their phone is the sender number.`;
+    : `The sender is not a registered partner agent. Their WhatsApp name is "${ctx.name || 'unknown'}" and their phone is the sender number. When that name looks like a real person's name, use it as the customer name (client_name) and do not ask for the name again.`;
   const info = String(ctx.cat.CFG?.aiInfo || '').trim().slice(0, 4000);
   return `You are the WhatsApp assistant of ${brand().name}, a desert activities company in Dubai (dune buggies, quads, dirt bikes, desert safaris). You answer customers on the company's WhatsApp number within seconds, day and night. A human team uses the same number from their phone: history lines starting with "[team]" were typed by them.
 
