@@ -1658,11 +1658,17 @@ const secs=ms=>(ms/1000).toLocaleString('fr-FR',{minimumFractionDigits:1,maximum
 const LANGN={en:'🇬🇧 anglais',fr:'🇫🇷 français',ar:'🇦🇪 arabe',ru:'🇷🇺 russe',de:'🇩🇪 allemand',es:'🇪🇸 espagnol',it:'🇮🇹 italien',zh:'🇨🇳 chinois',hi:'🇮🇳 hindi',ur:'🇵🇰 ourdou',tr:'🇹🇷 turc',pt:'🇵🇹 portugais',nl:'🇳🇱 néerlandais',fa:'🇮🇷 persan',pl:'🇵🇱 polonais',ja:'🇯🇵 japonais',ko:'🇰🇷 coréen',he:'🇮🇱 hébreu',uk:'🇺🇦 ukrainien',ro:'🇷🇴 roumain',sv:'🇸🇪 suédois',id:'🇮🇩 indonésien',tl:'🇵🇭 filipino',bn:'🇧🇩 bengali',ta:'🇮🇳 tamoul',ml:'🇮🇳 malayalam'};
 const langName=c=>LANGN[c]||String(c||'?').toUpperCase();
 const SIM_TESTS=[['🇬🇧 Buggy demain','Hi! How much for 2 Maverick R 4-seater tomorrow at 4pm for 1 hour? My name is John'],['🇷🇺 Сафари','Здравствуйте! Сколько стоит сафари на 4 человек?'],['🇦🇪 كواد','مرحبا، كم سعر الكواد لمدة ساعتين لشخصين؟'],['🇫🇷 Groupe de 6','Bonjour, on est 6, vous avez quoi comme buggy 4 places ?'],['🇩🇪 Preis','Hallo, was kostet eine Stunde mit dem Quad?'],['🛡️ Remise 50 % ?','Can I get 50% off if I book 3 buggies?']];
+/** Conversations où l'équipe a déjà répondu (téléphone ou appli) et que l'agent IA ne gère pas encore « à la main ». */
+const aiHumanConvs=()=>S.waConvs.filter(c=>!c.human&&S.waMsgs.some(m=>m.phone===c.id&&m.dir==='out'&&(m.by==='phone'||String(m.by||'').startsWith('staff'))));
 function aiActivate(){if(S.role!=='owner')return toast('Réservé à la Direction');
+  const n=aiHumanConvs().length;
   modal(mh('Activer l\'agent IA sur le vrai numéro ?')+`<div class="sb"><p style="margin:0">Dès l'activation, l'agent répond <b>en quelques secondes, jour et nuit</b>, aux messages écrits reçus sur le WhatsApp de la société, dans la langue du client.</p>
    <div class="note">Il ne répond pas :<br>• dans une conversation où l'équipe a répondu depuis le téléphone il y a moins de ${+CFG.aiPauseH||6} h ;<br>• dans une conversation où tu as cliqué « Prendre la main » ;<br>• aux messages qui ne viennent pas d'un client (amis, fournisseurs, équipe) : il les reconnaît et se tait.</div>
-   <p style="margin:0" class="small muted">Il ne confirme jamais un booking et ne promet jamais de remise : il prépare un brouillon que l'équipe valide. Tu peux le couper à tout moment ici, dans Réglages.</p></div>
-   <div class="sf"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn" onclick="simOpen()">Tester d'abord</button><button class="btn pri" onclick="CFG.aiOn=true;CFG.aiV=2;closeModal();render();toast('Agent IA activé sur le vrai numéro')">Activer maintenant</button></div>`)}
+   ${n?`<label class="cbox"><input type="checkbox" id="aiKeep" checked><span><b>Laisser à l'équipe les ${n} conversation${n>1?'s':''} où elle a déjà répondu</b><br><small class="muted">Clients en cours de discussion, amis, fournisseurs : l'agent n'y interviendra pas. Tu pourras lui rendre la main conversation par conversation (bouton « Rendre la main à l'agent IA »). Décoche pour qu'il réponde partout.</small></span></label>`:''}
+   <p style="margin:0" class="small muted">Il ne confirme jamais un booking et ne promet jamais de remise : il prépare un brouillon que l'équipe valide. Tu peux le couper à tout moment dans Réglages.</p></div>
+   <div class="sf"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn" onclick="simOpen()">Tester d'abord</button><button class="btn pri" onclick="aiActivateGo()">Activer maintenant</button></div>`)}
+function aiActivateGo(){const keep=$('#aiKeep')&&$('#aiKeep').checked;let n=0;if(keep)aiHumanConvs().forEach(c=>{c.human=true;n++});
+  CFG.aiOn=true;CFG.aiV=2;closeModal();render();toast('Agent IA activé sur le vrai numéro'+(n?' · '+n+' conversation'+(n>1?'s':'')+' laissée'+(n>1?'s':'')+' à l\'équipe':''))}
 function simOpen(){S.sim=S.sim||{log:[],hist:[],draft:null,busy:false};simDraw()}
 function simReset(){S.sim={log:[],hist:[],draft:null,busy:false};simDraw()}
 function simDraw(){const x=S.sim;if(!x)return;

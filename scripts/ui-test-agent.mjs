@@ -89,13 +89,19 @@ await T('activation : bandeau tant que l\'agent n\'est pas activé, confirmation
   setRole('owner');
   const demoActive = aiLive(); // en démo, l'agent est montré actif
   CFG.aiOn = true; CFG.aiV = 0; STORE.demo = false; STORE.features = { ...STORE.features, ai: true, whatsapp: true };
+  const c0 = S.waConvs.find((c) => !c.human); S.waMsgs.push({ id: 'team-1', phone: c0.id, dir: 'out', text: 'Hello, Mourad here', by: 'phone', at: new Date().toISOString(), status: 'sent' });
   go('whatsapp');
   const v1 = document.querySelector('#view').textContent;
   const banner = /ne répond pas encore sur le vrai numéro/.test(v1) && /Agent IA en pause/.test(v1) && !aiLive();
   aiActivate();
   const m = document.querySelector('#modal');
   const explained = /jour et nuit/.test(m.textContent) && /Prendre la main/.test(m.textContent) && /ne promet jamais de remise/.test(m.textContent);
+  // conversations où l'équipe a déjà répondu : laissées à l'équipe par défaut
+  const before = S.waConvs.filter((c) => c.human).length;
+  const withTeam = aiHumanConvs();
+  const offered = withTeam.length > 0 && !!m.querySelector('#aiKeep') && m.querySelector('#aiKeep').checked && new RegExp('Laisser à l\'équipe les ' + withTeam.length + ' conversation').test(m.textContent);
   [...m.querySelectorAll('button')].find((b) => b.textContent === 'Activer maintenant').click();
+  const kept = withTeam.every((c) => c.human) && S.waConvs.filter((c) => c.human).length === before + withTeam.length && aiHumanConvs().length === 0;
   const v2 = document.querySelector('#view').textContent;
   const active = aiLive() && CFG.aiV === 2 && /Agent IA actif/.test(v2) && !/ne répond pas encore/.test(v2) && exportConfig().CFG.aiV === 2;
   go('settings');
@@ -112,7 +118,7 @@ await T('activation : bandeau tant que l\'agent n\'est pas activé, confirmation
   STORE.demo = true; setRole('manager'); STORE.demo = false; go('whatsapp');
   const mgr = /Tester/.test(document.querySelector('#view .al')?.textContent || '') && !/Activer/.test(document.querySelector('#view .al')?.textContent || '');
   STORE.demo = true; setRole('owner'); CFG.aiOn = true; CFG.aiV = 2;
-  return (demoActive && banner && explained && active && checked && paused && asks && mgr) || { demoActive, banner, explained, active, checked, paused, asks, mgr };
+  return (demoActive && banner && explained && offered && kept && active && checked && paused && asks && mgr) || { demoActive, banner, explained, offered, kept, active, checked, paused, asks, mgr };
 });
 
 for (const r of res) console.log(r.join(' · '));
