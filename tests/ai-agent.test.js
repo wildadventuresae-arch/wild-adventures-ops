@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { memDb } from '../api/_lib/db.js';
 import { makeClaude, normDecision, cleanReply } from '../api/_lib/claude.js';
-import { handleIncoming, think, simulate, markHumanFromEcho, markAiError } from '../api/_lib/agent.js';
+import { handleIncoming, think, simulate, markHumanFromEcho, markAiError, runRelay, relayStatus, sendManual } from '../api/_lib/agent.js';
 import { withDefaults, aiActive } from '../api/_lib/catalog.js';
 import { amounts, checkAmounts } from '../api/_lib/guard.js';
 
@@ -49,7 +49,7 @@ test('API Claude : sortie JSON par schéma, sans appel d\'outil forcé (refusé 
   assert.equal(q.temperature, undefined); // refusé par l'API sur ces modèles
   assert.equal(q.output_config.effort, 'low');
   assert.equal(q.output_config.format.type, 'json_schema');
-  assert.equal(q.thinking, undefined);
+  assert.deepEqual(q.thinking, { type: 'disabled' }); // conversation : réflexion coupée (vitesse), le contrôle des prix veille
   assert.equal(q.messages.at(-1).role, 'user');
   // Schéma strict : aucun champ optionnel (limite de 24 sur ces modèles), additionalProperties false partout.
   const walk = (s) => {
@@ -58,7 +58,7 @@ test('API Claude : sortie JSON par schéma, sans appel d\'outil forcé (refusé 
     if (s.type === 'array') walk(s.items);
   };
   walk(q.output_config.format.schema);
-  assert.deepEqual(Object.keys(q.output_config.format.schema.properties).slice(0, 2), ['language', 'reply']); // la réponse est écrite en premier
+  assert.deepEqual(Object.keys(q.output_config.format.schema.properties).slice(0, 3), ['intent', 'language', 'reply']); // l'intention est décidée avant la réponse
   assert.equal(r.language, 'fr');
   assert.equal(r.reply, 'Bonjour ! Le *Maverick R* est à 1,800 AED.'); // gras WhatsApp
   assert.equal(r.booking, undefined);
@@ -75,7 +75,9 @@ test('API Claude : consignes de langue et de prudence dans le message système, 
   assert.match(sys, /LATEST message/);
   assert.match(sys, /change language during the conversation/);
   assert.match(sys, /Never offer, accept or hint at a discount/);
-  assert.match(sys, /intent "ignore"/);
+  assert.match(sys, /intent "ignore" and reply ""/);
+  assert.match(sys, /never the internal codes/);
+  assert.match(sys, /1 to 3 short lines/);
   assert.match(sys, /station ADNOC Al Badayer/);
   assert.match(sys, /X34: Maverick X3 Turbo/);
   assert.equal(reqs[0].messages[1].content, '[team] For 30 min it is 275 AED');
@@ -210,9 +212,11 @@ test('l\'équipe répond depuis le téléphone pendant que l\'IA réfléchit : l
   const conv = await a.db.get('wa_conv', from);
   assert.equal(conv.humanUntil, new Date(NOW + 2 * 3600e3).toISOString());
   assert.deepEqual(conv.history.at(-1), { r: 'assistant', t: 'Hello, Mourad here', by: 'team' });
-  // tant que la pause dure, l'IA n'est même pas appelée
+  // tant que l'équipe a la main, l'IA n'est pas appelée : le client est noté « en attente »
   a.d.claude.decide = async () => { throw new Error('ne doit pas être appelée'); };
-  assert.equal((await handleIncoming(msg(from, 'ok thanks'), a.d)).action, 'logged');
+  const w = await handleIncoming(msg(from, 'ok thanks'), a.d);
+  assert.equal(w.action, 'waiting_team');
+  assert.equal(w.relayAt, new Date(NOW + 15 * 60e3).toISOString());
 });
 
 test('note vocale : demande de texte une seule fois ; photo : rien n\'est envoyé ; numéro du responsable : jamais de réponse', async () => {
@@ -284,4 +288,201 @@ test('simulateur : même réflexion, total calculé par l\'appli, rien n\'est en
   const r2 = await simulate({ history: [], text: 'avec transport', draft: r.draft }, a.d);
   assert.equal(r2.summary.total, 5900);
   assert.equal(r2.guard.ok, true);
+});
+
+/* ---------- Relais : l'équipe a la main, le client reste sans réponse ---------- */
+// Horloge réglable : on avance le temps de la conversation.
+function clock(d) { let t = NOW; d.now = () => t; return (min) => { t += min * 60e3; }; }
+const at = (min) => new Date(NOW + min * 60e3).toISOString();
+
+test('relais : pendant que l\'équipe a la main l\'agent attend ; après 15 min sans réponse il répond et garde la main', async () => {
+  const a = deps([]);
+  const go = clock(a.d);
+  const from = '971521110001';
+  await handleIncoming(msg(from, 'Hi, price for a buggy?'), { ...a.d, claude: { decide: async () => dec({ reply: 'Hello! 1,800 AED per hour.' }) } });
+  await markHumanFromEcho({ to: from, text: 'Hi, Mourad here. Which date?' }, a.d); // Mourad prend la conversation
+  go(2);
+  assert.equal((await handleIncoming(msg(from, 'Tomorrow at 4pm'), a.d)).action, 'waiting_team');
+  go(3);
+  assert.equal((await handleIncoming(msg(from, 'Is transport included?'), a.d)).action, 'waiting_team');
+  let c = await a.db.get('wa_conv', from);
+  assert.equal(c.waitSince, at(2)); // le compte à rebours part du premier message sans réponse
+  go(9); // le client attend depuis 12 min : trop tôt
+  const early = await runRelay(a.d);
+  assert.equal(early.due, 0);
+  assert.equal(a.sent.length, 1);
+  go(3.5); // 15 min d'attente passées
+  a.d.claude.decide = async (ctx, opt) => { a.calls.push({ ctx, opt }); return dec({ reply: 'Sorry for the wait! Transport is 500 AED return.' }); };
+  const r = await runRelay(a.d, { by: 'cron' });
+  assert.deepEqual([r.due, r.done], [1, 1]);
+  assert.match(a.calls[0].opt.note, /has not answered the sender's last message\(s\) for 15 minutes/);
+  assert.deepEqual(a.calls[0].ctx.history.slice(-3).map((h) => [h.r, h.by || '']), [['assistant', 'team'], ['user', ''], ['user', '']]);
+  assert.equal(a.calls[0].ctx.text, 'Is transport included?');
+  assert.equal(a.sent.at(-1).text, 'Sorry for the wait! Transport is 500 AED return.');
+  c = await a.db.get('wa_conv', from);
+  assert.equal(c.waitSince, null);
+  assert.equal(c.humanUntil, null); // l'agent a pris la main
+  const out = (await a.db.list('wa_msg')).filter((x) => x.by === 'ai').at(-1);
+  assert.equal(out.relay, true);
+  assert.equal(out.ms, undefined);
+  // message suivant : réponse immédiate, sans nouvelle attente
+  go(1);
+  a.d.claude.decide = async () => dec({ reply: 'Yes, 16:00 works.' });
+  assert.equal((await handleIncoming(msg(from, 'ok and 4pm is fine?'), a.d)).action, 'question');
+  // l'équipe reprend : de nouveau 15 min de délai
+  await markHumanFromEcho({ to: from, text: 'Booked for you' }, a.d);
+  assert.equal((await handleIncoming(msg(from, 'thanks'), a.d)).action, 'waiting_team');
+  // la minuterie a laissé une trace
+  const st = await relayStatus(a.d);
+  assert.equal(st.relayMin, 15);
+  assert.equal(st.waiting, 1);
+  assert.equal(st.lastBy, 'cron');
+  assert.ok(st.cronAt);
+});
+
+test('relais : l\'équipe répond avant les 15 min, rien ne part ; réponse depuis l\'appli = même effet que depuis le téléphone', async () => {
+  const a = deps([]);
+  const go = clock(a.d);
+  const from = '971521110002';
+  await a.db.put('wa_conv', from, { id: from, phone: '+' + from, role: 'client', history: [{ r: 'user', t: 'Hi' }], stage: 'idle', humanUntil: at(300) });
+  await handleIncoming(msg(from, 'Do you have quads?'), a.d);
+  go(10);
+  await sendManual('+' + from, 'Yes, 3 models.', 'Sara', a.d); // réponse depuis la messagerie de l'appli
+  const c = await a.db.get('wa_conv', from);
+  assert.equal(c.waitSince, null);
+  assert.ok(!c.human);
+  assert.equal(c.humanUntil, at(10 + 360));
+  go(30);
+  a.d.claude.decide = async () => { throw new Error('ne doit pas être appelée'); };
+  assert.equal((await runRelay(a.d)).due, 0);
+  assert.equal(a.sent.length, 1); // seulement la réponse de Sara
+});
+
+test('relais : deux passages en même temps, une seule réponse ; conversation « Prendre la main » et relais coupé : jamais', async () => {
+  const a = deps([]);
+  const go = clock(a.d);
+  const from = '971521110003';
+  await a.db.put('wa_conv', from, { id: from, phone: '+' + from, role: 'client', history: [], stage: 'idle', humanUntil: at(300) });
+  await handleIncoming(msg(from, 'Price of the safari?'), a.d);
+  go(16);
+  let n = 0;
+  a.d.claude.decide = async () => { n += 1; await new Promise((r) => setTimeout(r, 20)); return dec({ reply: 'Sorry for the wait: 350 AED per adult.' }); };
+  const [r1, r2] = await Promise.all([runRelay(a.d), runRelay(a.d)]);
+  assert.equal(n, 1);
+  assert.equal(a.sent.length, 1);
+  assert.equal(r1.done + r2.done, 1);
+  assert.ok([...r1.results, ...r2.results].some((x) => x.action === 'pris ailleurs') || r1.due + r2.due === 1);
+
+  // « Prendre la main » : pas d'attente notée, pas de relais
+  const b = deps([]);
+  const go2 = clock(b.d);
+  await b.db.put('wa_conv', '971521110004', { id: '971521110004', phone: '+971521110004', role: 'client', history: [], stage: 'idle', human: true });
+  assert.equal((await handleIncoming(msg('971521110004', 'salut frère'), b.d)).action, 'logged');
+  go2(60);
+  assert.equal((await runRelay(b.d)).due, 0);
+
+  // relais réglé sur « jamais »
+  const c = deps([], { doc: { config: { CFG: { aiOn: true, aiV: 2, aiRelayMin: 0 } } } });
+  const go3 = clock(c.d);
+  await c.db.put('wa_conv', '971521110005', { id: '971521110005', phone: '+971521110005', role: 'client', history: [], stage: 'idle', humanUntil: at(300) });
+  const w = await handleIncoming(msg('971521110005', 'Hello?'), c.d);
+  assert.deepEqual([w.action, w.relayAt], ['waiting_team', null]);
+  go3(60);
+  assert.equal((await runRelay(c.d)).skipped, 'relais inactif');
+  assert.equal(c.sent.length, 0);
+});
+
+test('relais : le client réécrit pendant la réflexion, ou l\'équipe répond : rien ne part de travers', async () => {
+  const a = deps([]);
+  const go = clock(a.d);
+  const from = '971521110006';
+  await a.db.put('wa_conv', from, { id: from, phone: '+' + from, role: 'client', history: [], stage: 'idle', humanUntil: at(300) });
+  await handleIncoming(msg(from, 'How much is the KTM?'), a.d);
+  go(16);
+  // 1) pendant la réflexion, le client envoie un autre message
+  a.d.claude.decide = async () => { await handleIncoming(msg(from, 'for 2 hours'), a.d); return dec({ reply: 'KTM is 550 AED per hour.' }); };
+  const r = await runRelay(a.d);
+  assert.equal(r.results[0].action, 'superseded');
+  assert.equal(a.sent.length, 0);
+  assert.equal((await a.db.get('wa_conv', from)).waitSince, at(0)); // l'attente d'origine est gardée : relais au prochain passage
+  // 2) passage suivant : réponse avec les deux messages
+  a.d.claude.decide = async (ctx) => { assert.deepEqual(ctx.history.map((h) => h.t), ['How much is the KTM?', 'for 2 hours']); return dec({ reply: 'Sorry for the wait! KTM for 2 hours: 850 AED.' }); };
+  assert.equal((await runRelay(a.d)).done, 1);
+  assert.equal(a.sent.length, 1);
+
+  // 3) l'équipe répond pendant la réflexion : l'agent s'efface
+  const b = deps([]);
+  const go2 = clock(b.d);
+  const f2 = '971521110007';
+  await b.db.put('wa_conv', f2, { id: f2, phone: '+' + f2, role: 'client', history: [], stage: 'idle', humanUntil: at(300) });
+  await handleIncoming(msg(f2, 'Any availability tomorrow?'), b.d);
+  go2(16);
+  b.d.claude.decide = async () => { await markHumanFromEcho({ to: f2, text: 'Yes, 4pm is free' }, b.d); return dec({ reply: 'The team will confirm.' }); };
+  const r2 = await runRelay(b.d);
+  assert.equal(r2.results[0].action, 'human_took_over');
+  assert.equal(b.sent.length, 0);
+  assert.equal((await b.db.get('wa_conv', f2)).waitSince, null);
+});
+
+test('relais : photo seule ou simple « merci » : rien n\'est envoyé ; panne de l\'IA : nouveaux essais puis « À traiter »', async () => {
+  const a = deps([]);
+  const go = clock(a.d);
+  const from = '971521110008';
+  await a.db.put('wa_conv', from, { id: from, phone: '+' + from, role: 'client', history: [], stage: 'idle', humanUntil: at(300) });
+  assert.equal((await handleIncoming(msg(from, '', { type: 'image' }), a.d)).action, 'waiting_team');
+  assert.equal((await a.db.get('wa_conv', from)).waitSince, undefined); // une photo ne lance pas le compte à rebours
+  await handleIncoming(msg(from, 'thanks!'), a.d);
+  go(16);
+  a.d.claude.decide = async () => dec({ intent: 'ignore', reply: '' });
+  const r = await runRelay(a.d);
+  assert.deepEqual([r.due, r.done, r.results[0].action], [1, 0, 'ignore']);
+  assert.equal(a.sent.length, 0);
+  const c = await a.db.get('wa_conv', from);
+  assert.equal(c.waitSince, null);
+  assert.equal(c.humanUntil, at(300)); // l'équipe garde la main
+
+  const b = deps([]);
+  const go2 = clock(b.d);
+  const f2 = '971521110009';
+  await b.db.put('wa_conv', f2, { id: f2, phone: '+' + f2, role: 'client', history: [], stage: 'idle', humanUntil: at(300) });
+  await handleIncoming(msg(f2, 'Hello, any news?'), b.d);
+  go2(16);
+  b.d.claude.decide = async () => { throw new Error('Claude: Overloaded'); };
+  for (let i = 1; i <= 3; i++) {
+    const x = await runRelay(b.d);
+    assert.equal(x.results[0].action, 'error');
+    const cv = await b.db.get('wa_conv', f2);
+    assert.deepEqual([cv.relayTries, cv.waitSince, cv.relayLock, !!cv.needsHuman], [i, at(0), null, false]); // toujours en attente : nouvel essai au passage suivant
+  }
+  assert.equal((await runRelay(b.d)).results[0].action, 'abandon'); // trois échecs : l'équipe est prévenue
+  const cv = await b.db.get('wa_conv', f2);
+  assert.deepEqual([cv.waitSince, !!cv.needsHuman], [null, true]);
+  assert.equal((await runRelay(b.d)).due, 0);
+
+  // passage interrompu (fonction coupée en pleine réflexion) : la réservation expire et la conversation est reprise
+  const c2 = deps([]);
+  const go3 = clock(c2.d);
+  const f3 = '971521110010';
+  await c2.db.put('wa_conv', f3, { id: f3, phone: '+' + f3, role: 'client', history: [], stage: 'idle', humanUntil: at(300) });
+  await handleIncoming(msg(f3, 'Hello?'), c2.d);
+  go3(16);
+  const stuck = await c2.db.get('wa_conv', f3);
+  await c2.db.put('wa_conv', f3, { ...stuck, relayLock: at(16), relayTries: 1 }); // réservée par un passage qui n'a jamais fini
+  c2.d.claude.decide = async () => dec({ reply: 'Sorry for the wait! How can I help?' });
+  assert.equal((await runRelay(c2.d)).due, 0); // réservation récente : on n'y touche pas
+  go3(2);
+  assert.equal((await runRelay(c2.d)).done, 1);
+  assert.equal(c2.sent.length, 1);
+});
+
+test('base : écriture conditionnelle (réservation d\'une fiche)', async () => {
+  const db = memDb({ wa_conv: { x: { id: 'x', waitSince: 'A' } } });
+  assert.equal(await db.swap('wa_conv', 'x', 'waitSince', 'B', { id: 'x', waitSince: null }), false);
+  assert.equal(await db.swap('wa_conv', 'x', 'waitSince', 'A', { id: 'x', waitSince: null }), true);
+  assert.equal(await db.swap('wa_conv', 'x', 'waitSince', 'A', { id: 'x', waitSince: 'Z' }), false);
+  assert.equal(await db.swap('wa_conv', 'x', 'waitSince', null, { id: 'x', waitSince: 'C' }), true);
+  assert.equal((await db.get('wa_conv', 'x')).waitSince, 'C');
+  assert.equal(await db.swap('wa_conv', 'absent', 'waitSince', null, {}), false);
+  assert.equal((await db.list('wa_conv', { 'data->>waitSince': 'lte.D' })).length, 1);
+  assert.equal((await memDb({ wa_conv: { y: { id: 'y' } } }).list('wa_conv', { 'data->>waitSince': 'lte.D' })).length, 0);
 });

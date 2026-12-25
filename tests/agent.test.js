@@ -166,11 +166,13 @@ test('reprise en main : l\'agent IA se tait quand l\'équipe répond', async () 
   await d.db.put('wa_conv', '33755443322', { id: '33755443322', phone: '+33755443322', role: 'client', history: [], stage: 'idle' });
   await sendManual('+33755443322', 'Bonjour, c\'est Sara de Wild Adventures', 'Sara', d);
   const r = await handleIncoming(msg('33755443322', 'Merci Sara'), d);
-  assert.equal(r.action, 'logged'); // aucune réponse automatique
+  assert.equal(r.action, 'waiting_team'); // aucune réponse automatique : l'équipe a la main
   assert.equal(sent.length, 1);
+  const c = await d.db.get('wa_conv', '33755443322');
+  assert.ok(!c.human && c.humanUntil > new Date(NOW).toISOString()); // pas de blocage définitif
   await d.db.put('wa_conv', '33600000000', { id: '33600000000', phone: '+33600000000', role: 'client', history: [], stage: 'idle' });
   await markHumanFromEcho({ to: '33600000000', text: 'Réponse depuis le téléphone' }, d);
-  assert.equal((await handleIncoming(msg('33600000000', 'ok'), d)).action, 'logged');
+  assert.equal((await handleIncoming(msg('33600000000', 'ok'), d)).action, 'waiting_team');
 });
 
 test('agenda : annulation supprime l\'événement, modification le met à jour', async () => {

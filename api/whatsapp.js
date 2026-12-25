@@ -1,7 +1,11 @@
 // Webhook WhatsApp (Meta) : vérification (GET) et réception des messages (POST).
 import { readRaw, send, makeDeps } from './_lib/http.js';
 import { verifySignature, parseWebhook } from './_lib/whatsapp.js';
-import { handleIncoming, markHumanFromEcho, updateStatus, markAiError } from './_lib/agent.js';
+import { handleIncoming, markHumanFromEcho, updateStatus, markAiError, runRelay } from './_lib/agent.js';
+
+// Connexions ouvertes d'avance vers l'IA et vers Meta, pendant la lecture de la base : la réponse gagne le temps de la négociation TLS.
+const warm = () => { for (const u of ['https://api.anthropic.com/', 'https://graph.facebook.com/']) fetch(u, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(3000) }).catch(() => {}); };
+let lastSweep = 0; // relais : au plus un passage toutes les 45 s par instance, en plus de la minuterie
 
 export default async function handler(req, res) {
   if (req.method === 'GET') {
@@ -19,6 +23,7 @@ export default async function handler(req, res) {
   if (!verifySignature(raw, req.headers['x-hub-signature-256'], process.env.WA_APP_SECRET)) { await trace({ probleme: 'signature invalide (WA_APP_SECRET ?)' }); return send(res, 401, { error: 'signature' }); }
   let body; try { body = JSON.parse(raw); } catch { await trace({ probleme: 'json invalide' }); return send(res, 400, { error: 'json' }); }
   const { messages, statuses, echoes } = parseWebhook(body);
+  if (messages.length && d.claude && d.wa) warm();
   // La trace part en parallèle : elle ne doit pas retarder la réponse au client.
   const bg = [trace({ messages: messages.length, echoes: echoes.length, statuses: statuses.length, de: messages[0]?.from || '', texte: String(messages[0]?.text || '').slice(0, 60) })];
   const results = [];
@@ -30,6 +35,8 @@ export default async function handler(req, res) {
   }
   for (const e of echoes) { try { await markHumanFromEcho(e, d); } catch (err) { console.error(err); } }
   for (const s of statuses) { try { await updateStatus(s, d); } catch (err) { console.error(err); } }
+  // Relais de l'agent IA : chaque événement WhatsApp est aussi l'occasion de vérifier qu'aucun client n'attend depuis trop longtemps.
+  if (d.claude && d.wa && Date.now() - lastSweep > 45000) { lastSweep = Date.now(); bg.push(runRelay(d, { by: 'webhook', max: 1, budgetMs: 6000 }).catch((e) => console.error('relais', e.message))); }
   await Promise.allSettled(bg);
   return send(res, 200, { ok: true, results });
 }

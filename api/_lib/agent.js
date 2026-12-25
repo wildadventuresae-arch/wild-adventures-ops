@@ -14,7 +14,16 @@ export const ping = (d, msg) => notifyAll(d.db, msg).catch((e) => console.error(
 const iso = (d) => new Date(d.now()).toISOString();
 const uid = () => crypto.randomUUID();
 const HISTORY = 16;
-const PAUSE_H = 6; // silence de l'agent IA après une réponse de l'équipe depuis le téléphone (réglable : CFG.aiPauseH)
+// Qui a la main dans une conversation ?
+// - L'équipe répond (téléphone ou appli) : elle garde la main PAUSE_H heures (réglable : CFG.aiPauseH).
+// - Pendant ce temps, l'agent IA attend. Si le client reste RELAY_MIN minutes sans réponse de l'équipe (réglable : CFG.aiRelayMin,
+//   0 = jamais), l'agent prend le relais et garde la main jusqu'à la prochaine réponse de l'équipe.
+// - « Prendre la main » dans l'appli (conv.human) : l'agent ne répond jamais dans cette conversation.
+const PAUSE_H = 6;
+const RELAY_MIN = 15;
+export const pauseHours = (cfg) => (+cfg?.aiPauseH > 0 ? +cfg.aiPauseH : PAUSE_H);
+export const relayMinutes = (cfg) => (cfg?.aiRelayMin === 0 || cfg?.aiRelayMin === '0' ? 0 : +cfg?.aiRelayMin > 0 ? +cfg.aiRelayMin : RELAY_MIN);
+const teamHand = (conv, d) => !!(conv.humanUntil && conv.humanUntil > iso(d));
 
 export async function loadCat(db) { return withDefaults(await db.get('doc', 'config')); }
 async function agentsMap(db) { return Object.fromEntries((await db.list('agent')).map((a) => [a.id, a])); }
@@ -91,7 +100,8 @@ export async function think(ctx, d, opt = {}) {
   let passes = 1;
   if (!g.ok) { // montant inconnu du catalogue : second passage plus appliqué, puis blocage si le doute persiste
     passes = 2;
-    res = await d.claude.decide(ctx, { ...opt, effort: 'medium', think: 'adaptive', note: `Your previous draft mentioned ${g.bad.map((n) => n + ' AED').join(', ')}, which is neither a catalog price nor a correct total. Recompute from the catalog (unit price × quantity), or leave the amount out and say the team will confirm the price.` });
+    const fix = `Your previous draft mentioned ${g.bad.map((n) => n + ' AED').join(', ')}, which is neither a catalog price nor a correct total. Recompute from the catalog (unit price × quantity), or leave the amount out and say the team will confirm the price.`;
+    res = await d.claude.decide(ctx, { ...opt, effort: 'medium', think: 'adaptive', note: [opt.note, fix].filter(Boolean).join(' ') });
     g = check(res);
     if (!g.ok) { res.blocked = res.reply; res.reply = ''; res.needs_human = true; }
   }
@@ -115,7 +125,7 @@ export async function handleIncoming(m, d) {
   bg(logMsg(db, d, { phone: m.from, dir: 'in', text: m.type === 'edit' ? '✏️ ' + (m.text || '(message modifié)') : inText, by: 'contact', waId: m.id }));
   const done = async (out) => { await Promise.all(pending); return out; };
   try {
-    let conv = conv0 || newConv(m.from);
+    const conv = conv0 || newConv(m.from);
     const agent = agents.find((a) => a.phone && digits(a.phone) === id) || null;
     conv.role = agent ? 'agent' : 'client';
     conv.agentId = agent ? agent.id : '';
@@ -134,9 +144,16 @@ export async function handleIncoming(m, d) {
     // Message modifié par le client : on garde le nouveau texte, sans relancer de réponse (il a déjà eu la sienne)
     if (m.type === 'edit') { await db.put('wa_conv', conv.id, conv); return done({ action: 'edited' }); }
 
-    const humanActive = conv.human || (conv.humanUntil && conv.humanUntil > iso(d));
     const owner = digits(cat.CFG.ownerWa) && digits(cat.CFG.ownerWa) === id; // le responsable qui écrit à son propre numéro
-    if (!aiActive(cat.CFG) || !d.claude || humanActive || owner) { await db.put('wa_conv', conv.id, conv); return done({ action: 'logged' }); }
+    if (!aiActive(cat.CFG) || !d.claude || conv.human || owner) { await db.put('wa_conv', conv.id, conv); return done({ action: 'logged' }); }
+
+    // L'équipe a la main : l'agent attend. Le compte à rebours du relais part du premier message resté sans réponse.
+    if (teamHand(conv, d)) {
+      const min = relayMinutes(cat.CFG);
+      if (m.text && min > 0 && !conv.waitSince) conv.waitSince = iso(d);
+      await db.put('wa_conv', conv.id, conv);
+      return done({ action: 'waiting_team', relayAt: conv.waitSince && min > 0 ? new Date(Date.parse(conv.waitSince) + min * 60e3).toISOString() : null });
+    }
 
     if (!m.text) {
       // Note vocale : l'agent demande un message écrit, une fois par demi-journée. Photo, document, position… : rien n'est envoyé.
@@ -154,43 +171,116 @@ export async function handleIncoming(m, d) {
 
     // La conversation est enregistrée tout de suite : un message qui suivrait de près la retrouve à jour.
     bg(db.put('wa_conv', conv.id, structuredClone(conv)));
-    let draft = conv.draftId ? await db.get('booking', conv.draftId) : null;
-    if (draft && draft.status !== 'draft') draft = null;
-    const now = d.now();
-    const res = await think({
-      role: conv.role, agent, name: conv.name, cat, draft: draft && publicDraft(draft), draftFull: draft, history: conv.history, text: m.text,
-      today: dubaiDate(now), time: dubaiTime(now), weekday: new Date(now + 4 * 3600e3).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' }),
-    }, d);
-
     // Pendant la réflexion, le client a pu écrire un autre message, ou l'équipe répondre depuis le téléphone.
-    await Promise.all(pending.splice(0));
-    const fresh = await db.get('wa_conv', conv.id);
-    if (fresh && (fresh.seq || 0) > seq) return { action: 'superseded' }; // le message suivant répondra, avec celui-ci dans l'historique
-    if (fresh && (fresh.human || (fresh.humanUntil && fresh.humanUntil > iso(d)))) return { action: 'human_took_over' };
-    if (fresh) conv = fresh;
-
-    conv.lang = res.language || conv.lang || 'en';
-    let action = res.intent;
-    // La réponse part tout de suite ; le brouillon de booking se prépare pendant l'envoi.
-    let sendErr = null;
-    const sent = res.reply ? reply(d, conv, res.reply, 'ai', () => ({ ms: Date.now() - rx, ai: res.meta?.ms ?? res.ms, lag: m.ts ? Math.max(0, Date.now() - m.ts) : null })).catch((e) => { sendErr = e; }) : null;
-    let isNew = false;
-    if ((res.intent === 'new_booking' || res.intent === 'update_booking') && res.booking) {
-      isNew = !draft;
-      draft = await buildDraft(res.booking, draft, { conv, agent, m, cat, d, missing: res.missing || [] });
-      await db.put('booking', draft.id, draft);
-      conv.draftId = draft.id;
-      conv.stage = draft.missing.length ? 'collecting' : 'pending_validation';
-      action = isNew ? 'draft_created' : 'draft_updated';
-    }
-    if (res.intent === 'cancel_request' || res.needs_human) conv.needsHuman = true;
-    await sent;
-    await db.put('wa_conv', conv.id, conv);
-    if (sendErr) throw sendErr; // l'envoi WhatsApp a échoué : signalé au webhook (conversation « À traiter »)
-    if (isNew) await ping(d, { title: 'Booking WhatsApp à valider', body: `${draft.client || conv.name || draft.phone} · ${svcLabel(cat, draft)}${draft.date ? ' · ' + fmtLong(draft.date) : ''}`, url: '/#booking', tag: 'draft-' + draft.id });
-    else if (res.blocked) await ping(d, { title: 'Agent IA : prix à vérifier', body: `${conv.name || conv.phone} · réponse retenue (montant hors catalogue)`, url: '/#whatsapp', tag: 'guard-' + conv.id });
-    return { action, draftId: conv.draftId, missing: res.missing || [], ms: Date.now() - rx, guard: res.guard };
+    const stop = (f) => ((f.seq || 0) > seq ? 'superseded' : f.human || teamHand(f, d) ? 'human_took_over' : null);
+    return await aiAnswer(conv, m, { cat, agent, d, rx, pending, stop });
   } finally { await Promise.allSettled(pending); }
+}
+
+// Réponse de l'agent IA dans une conversation : réflexion, vérification que personne n'a écrit entre-temps, envoi, brouillon.
+// stop(fiche relue) renvoie une action si la réponse ne doit plus partir. relay : l'agent prend le relais de l'équipe.
+async function aiAnswer(conv, m, { cat, agent, d, rx, pending = [], stop, relay = false, note }) {
+  const db = d.db;
+  let draft = conv.draftId ? await db.get('booking', conv.draftId) : null;
+  if (draft && draft.status !== 'draft') draft = null;
+  const now = d.now();
+  const res = await think({
+    role: conv.role, agent, name: conv.name, cat, draft: draft && publicDraft(draft), draftFull: draft, history: conv.history, text: m.text,
+    today: dubaiDate(now), time: dubaiTime(now), weekday: new Date(now + 4 * 3600e3).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' }),
+  }, d, note ? { note } : {});
+
+  await Promise.all(pending.splice(0));
+  const fresh = await db.get('wa_conv', conv.id);
+  const halt = fresh && stop(fresh);
+  if (halt) return { action: halt }; // « superseded » : le message suivant répondra, avec celui-ci dans l'historique
+  if (fresh) conv = fresh;
+
+  conv.lang = res.language || conv.lang || 'en';
+  conv.waitSince = null; conv.relayLock = null; conv.relayTries = 0;
+  if (relay && res.reply) { conv.humanUntil = null; conv.relayedAt = iso(d); } // l'agent garde la main jusqu'à la prochaine réponse de l'équipe
+  let action = res.intent;
+  // La réponse part tout de suite ; le brouillon de booking se prépare pendant l'envoi.
+  let sendErr = null;
+  const meta = () => (relay ? { relay: true, ai: res.meta?.ms ?? res.ms } : { ms: Date.now() - rx, ai: res.meta?.ms ?? res.ms, lag: m.ts ? Math.max(0, Date.now() - m.ts) : null });
+  const sent = res.reply ? reply(d, conv, res.reply, 'ai', meta).catch((e) => { sendErr = e; }) : null;
+  let isNew = false;
+  if ((res.intent === 'new_booking' || res.intent === 'update_booking') && res.booking) {
+    isNew = !draft;
+    draft = await buildDraft(res.booking, draft, { conv, agent, m, cat, d, missing: res.missing || [] });
+    await db.put('booking', draft.id, draft);
+    conv.draftId = draft.id;
+    conv.stage = draft.missing.length ? 'collecting' : 'pending_validation';
+    action = isNew ? 'draft_created' : 'draft_updated';
+  }
+  if (res.intent === 'cancel_request' || res.needs_human) conv.needsHuman = true;
+  await sent;
+  await db.put('wa_conv', conv.id, conv);
+  if (sendErr) throw sendErr; // l'envoi WhatsApp a échoué : signalé à l'appelant (conversation « À traiter »)
+  if (isNew) await ping(d, { title: 'Booking WhatsApp à valider', body: `${draft.client || conv.name || draft.phone} · ${svcLabel(cat, draft)}${draft.date ? ' · ' + fmtLong(draft.date) : ''}`, url: '/#booking', tag: 'draft-' + draft.id });
+  else if (res.blocked) await ping(d, { title: 'Agent IA : prix à vérifier', body: `${conv.name || conv.phone} · réponse retenue (montant hors catalogue)`, url: '/#whatsapp', tag: 'guard-' + conv.id });
+  return { action, draftId: conv.draftId, missing: res.missing || [], ms: Date.now() - rx, guard: res.guard, replied: !!res.reply };
+}
+
+/* ---------- Relais : l'équipe a la main, mais le client attend depuis trop longtemps ---------- */
+// Appelé chaque minute (minuterie de la base), à chaque message reçu et par l'appli ouverte. Plusieurs passages peuvent
+// se croiser : chaque conversation est réservée par une écriture conditionnelle avant d'être traitée.
+const RELAY_NOTE = (min) => `The human team was handling this conversation but has not answered the sender's last message(s) for ${min} minutes, so you are taking over now. Answer what is still unanswered, using the whole conversation; a few words of apology for the wait are welcome. If the last message needs no answer (thanks, ok, goodbye, an emoji) or is not a customer matter, send nothing: intent "ignore" and reply "".`;
+
+export async function runRelay(d, { max = 4, budgetMs = 20000, by = 'app' } = {}) {
+  const t0 = Date.now();
+  const db = d.db;
+  const cat = await loadCat(db);
+  const min = relayMinutes(cat.CFG);
+  const tick = Promise.all([db.putSecret('wa_tick', JSON.stringify({ at: iso(d), by })), by === 'cron' ? db.putSecret('wa_tick_cron', iso(d)) : null]).catch(() => {});
+  const out = { due: 0, done: 0, results: [] };
+  if (!aiActive(cat.CFG) || !d.claude || !d.wa || !(min > 0)) { await tick; return { ...out, skipped: 'relais inactif' }; }
+  const limit = new Date(d.now() - min * 60e3).toISOString();
+  const stale = new Date(d.now() - 90e3).toISOString(); // une réservation de plus de 90 s vient d'un passage interrompu
+  const due = (await db.list('wa_conv', { 'data->>waitSince': 'lte.' + limit }))
+    .filter((c) => c.waitSince && (!c.relayLock || c.relayLock < stale))
+    .sort((a, b) => a.waitSince.localeCompare(b.waitSince));
+  out.due = due.length;
+  const agents = due.length ? await db.list('agent') : [];
+  for (const c0 of due.slice(0, max)) {
+    if (Date.now() - t0 > budgetMs) break;
+    // Réservation : la conversation reste « en attente » tant que la réponse n'est pas partie (un passage interrompu sera repris).
+    const claimed = { ...c0, relayLock: iso(d), relayTries: (c0.relayTries || 0) + 1 };
+    if (!(await db.swap('wa_conv', c0.id, 'relayLock', c0.relayLock ?? null, claimed))) { out.results.push({ id: c0.id, action: 'pris ailleurs' }); continue; }
+    const release = async (patch) => { const f = await db.get('wa_conv', c0.id); if (f) { Object.assign(f, { relayLock: null }, typeof patch === 'function' ? patch(f) : patch); await db.put('wa_conv', f.id, f); } };
+    let r;
+    try {
+      const last = [...(claimed.history || [])].reverse().find((h) => h.r === 'user');
+      const text = last && !/^\[[a-z_]+\]$/.test(last.t || '') ? last.t : '';
+      if (claimed.relayTries > 3) { await release({ waitSince: null, relayTries: 0, needsHuman: true }); r = { action: 'abandon' }; } // trois échecs : l'équipe est prévenue
+      else if (claimed.human || (digits(cat.CFG.ownerWa) && digits(cat.CFG.ownerWa) === claimed.id) || !text) { await release({ waitSince: null, relayTries: 0 }); r = { action: 'skipped' }; }
+      else {
+        const agent = agents.find((a) => a.phone && digits(a.phone) === claimed.id) || null;
+        const m = { from: claimed.id, name: claimed.name, text, type: 'text', ts: Date.parse(claimed.lastInAt) || d.now() };
+        // Le client a réécrit pendant la réflexion : on recommence au prochain passage. L'équipe a répondu (l'attente est levée) : l'agent s'efface.
+        const stop = (f) => ((f.seq || 0) > (claimed.seq || 0) ? 'superseded' : f.human || !f.waitSince ? 'human_took_over' : null);
+        r = await aiAnswer(claimed, m, { cat, agent, d, rx: Date.now(), stop, relay: true, note: RELAY_NOTE(min) });
+        if (r.action === 'superseded') await release((f) => ({ relayTries: Math.max(0, (f.relayTries || 1) - 1) }));
+        else if (r.action === 'human_took_over') await release({ relayTries: 0 });
+      }
+    } catch (e) { // panne de l'IA ou de l'envoi : nouvel essai au passage suivant
+      await release({}).catch(() => {});
+      r = { action: 'error', error: String(e.message || e).slice(0, 200) };
+    }
+    if (r.replied) out.done += 1;
+    out.results.push({ id: c0.id, action: r.action, ...(r.error ? { error: r.error } : {}) });
+  }
+  await tick;
+  return out;
+}
+
+// État du relais pour Réglages : délai, dernière exécution de la minuterie, conversations en attente.
+export async function relayStatus(d) {
+  const cat = await loadCat(d.db);
+  let tick = null;
+  try { tick = JSON.parse((await d.db.getSecret('wa_tick')) || 'null'); } catch { /* rien */ }
+  const cronAt = await d.db.getSecret('wa_tick_cron');
+  const waiting = (await d.db.list('wa_conv', { 'data->>waitSince': 'gte.2000' })).filter((c) => c.waitSince).length;
+  return { active: aiActive(cat.CFG), relayMin: relayMinutes(cat.CFG), pauseH: pauseHours(cat.CFG), lastAt: tick?.at || null, lastBy: tick?.by || null, cronAt: cronAt || null, waiting };
 }
 
 const publicDraft = (b) => ({ client: b.client, phone: b.phone, date: b.date, time: b.time, dur: b.dur, items: b.items, safari: b.safari, options: b.options, demands: b.demands, paid: b.pays, missing: b.missing });
@@ -416,7 +506,10 @@ export async function sendManual(phone, text, by, d) {
   const conv = (await d.db.get('wa_conv', digits(phone))) || newConv(phone);
   const id = await d.wa.sendText(conv.phone, text);
   await logMsg(d.db, d, { phone, dir: 'out', text, by: 'staff:' + (by || ''), waId: id || undefined });
-  conv.human = true; conv.needsHuman = false; conv.unread = 0; conv.lastAt = iso(d); conv.lastText = text; pushHist(conv, 'assistant', text, 'team');
+  const cfg = (await loadCat(d.db)).CFG;
+  conv.humanUntil = new Date(d.now() + pauseHours(cfg) * 3600e3).toISOString(); // l'équipe a la main, comme après une réponse depuis le téléphone
+  conv.waitSince = null; conv.relayLock = null; conv.relayTries = 0;
+  conv.needsHuman = false; conv.unread = 0; conv.lastAt = iso(d); conv.lastText = text; pushHist(conv, 'assistant', text, 'team');
   await d.db.put('wa_conv', conv.id, conv);
   return { ok: true };
 }
@@ -426,8 +519,8 @@ export async function markHumanFromEcho(e, d) {
   const conv = await d.db.get('wa_conv', digits(e.to));
   if (!conv) return;
   const cfg = (await loadCat(d.db)).CFG;
-  const h = +cfg.aiPauseH > 0 ? +cfg.aiPauseH : PAUSE_H;
-  conv.humanUntil = new Date(d.now() + h * 3600e3).toISOString(); // l'agent IA se tait dans cette conversation (6 h par défaut)
+  conv.humanUntil = new Date(d.now() + pauseHours(cfg) * 3600e3).toISOString(); // l'équipe a la main (6 h par défaut)
+  conv.waitSince = null; conv.relayLock = null; conv.relayTries = 0; // le client a sa réponse : le compte à rebours du relais s'arrête
   if (e.text) { pushHist(conv, 'assistant', e.text, 'team'); await logMsg(d.db, d, { phone: e.to, dir: 'out', text: e.text, by: 'phone' }); }
   conv.lastAt = iso(d);
   await d.db.put('wa_conv', conv.id, conv);

@@ -39,6 +39,16 @@ export function makeDb({ url = process.env.SUPABASE_URL, key = process.env.SUPAB
     async del(kind, id) {
       await req(`/records?kind=eq.${enc(kind)}&id=eq.${enc(id)}`, { method: 'DELETE' });
     },
+    // Écriture conditionnelle : n'écrit que si le champ « field » de la fiche vaut encore « expected » (null = absent).
+    // Sert à réserver une fiche quand plusieurs déclencheurs passent en même temps. Renvoie true si l'écriture a eu lieu.
+    async swap(kind, id, field, expected, data) {
+      const cond = expected == null ? `data->>${field}=is.null` : `data->>${field}=eq.${enc(expected)}`;
+      const rows = await req(`/records?kind=eq.${enc(kind)}&id=eq.${enc(id)}&${cond}&select=id`, {
+        method: 'PATCH', headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ data, updated_at: new Date().toISOString() }),
+      });
+      return Array.isArray(rows) && rows.length > 0;
+    },
     async staffRole(userId) {
       const rows = await req(`/staff_users?user_id=eq.${enc(userId)}&select=role,name`);
       return rows && rows[0] ? rows[0] : null;
@@ -66,6 +76,7 @@ export function memDb(seed = {}) {
     const field = k.replace(/^data->>/, '');
     const [op, val] = [v.slice(0, v.indexOf('.')), v.slice(v.indexOf('.') + 1)];
     const x = String(data[field] ?? '');
+    if (data[field] == null && (op === 'gte' || op === 'lte')) return false; // comme PostgREST : une valeur absente ne se compare pas
     return op === 'eq' ? x === val : op === 'gte' ? x >= val : op === 'lte' ? x <= val : true;
   });
   return {
@@ -74,6 +85,14 @@ export function memDb(seed = {}) {
     async list(kind, filters = {}) { return [...store.entries()].filter(([k, d]) => k.startsWith(kind + '|') && match(d, filters)).map(([, d]) => structuredClone(d)); },
     async put(kind, id, data) { store.set(kind + '|' + id, structuredClone(data)); return data; },
     async del(kind, id) { store.delete(kind + '|' + id); },
+    async swap(kind, id, field, expected, data) {
+      const cur = store.get(kind + '|' + id);
+      if (!cur) return false;
+      const v = cur[field] ?? null;
+      if (expected == null ? v !== null : String(v) !== String(expected)) return false;
+      store.set(kind + '|' + id, structuredClone(data));
+      return true;
+    },
     async staffRole() { return { role: 'owner', name: 'Test' }; },
     async getSecret(name) { return store.get('secret|' + name) ?? null; },
     async listSecrets(prefix) {
