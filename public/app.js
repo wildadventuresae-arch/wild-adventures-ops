@@ -41,6 +41,8 @@ const INCL={buggy:'Inclus : rafraîchissement, protection, musique, sandboard',q
 const priceOf=(m,d)=>{const v=ACT[m]?.p?.[d];return v===''||v==null?null:+v};
 /* Durées : 30 min, 1 h, 2 h ou personnalisée (minutes > 0) */
 const durLbl=m=>{m=Math.round(+m||0);const h=Math.floor(m/60),mi=m%60;return h?h+' h'+(mi?' '+String(mi).padStart(2,'0'):''):mi+' min'};
+/* Durées qui ont un tarif au catalogue : [minutes, libellé, étiquette courte]. 45 min ne sert qu'à certains modèles (V8). */
+const PDUR=[[30,'30 min','30M'],[45,'45 min','45M'],[60,'1 heure','1H'],[90,'1 h 30','1H30'],[120,'2 heures','2H']];
 /* Recherche sans majuscules ni accents */
 const norm=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 /* Catalogue : modèles actifs (les modèles archivés restent lisibles dans l'historique) */
@@ -895,7 +897,7 @@ VIEWS.actions=()=>{
 };
 VIEWS.settings=()=>`<div class="ph"><div><h1>Réglages</h1><p>Tarifs, options, storage et règles. Modifier un prix ne change pas les bookings déjà saisis.</p></div></div>
   <div class="g g2">
-   <div class="card"><h3>Activités (commissionnables) <button class="btn sm" onclick="modelsModal()">Gérer les modèles</button></h3><p class="small muted" style="margin:0">Prix laissé vide = pas de tarif pour cette durée : un prix manuel sera demandé au booking.</p>${Object.entries(ACT).filter(([,m])=>!m.off).map(([k,m])=>`<div class="row"><div class="grow"><b>${esc(m.name)}</b><small>${esc(m.tier)} · ${S.vehicles.filter(v=>v.model===k).length} machine(s)</small></div><label class="cbox" style="padding:6px 8px;flex:none"><input type="checkbox" ${m.gear?'checked':''} onchange="ACT['${k}'].gear=this.checked;toast('Équipement mis à jour')"><span class="small">Tailles</span></label>${[[30,'30M'],[60,'1H'],[120,'2H']].map(([d,l])=>`<label class="pb"><i>${l}</i><input type="number" min="0" style="width:84px" value="${m.p?.[d]??''}" placeholder="—" onchange="setModelPrice('${k}',${d},this.value)"></label>`).join('')}</div>`).join('')}
+   <div class="card"><h3>Activités (commissionnables) <button class="btn sm" onclick="modelsModal()">Gérer les modèles</button></h3><p class="small muted" style="margin:0">Prix laissé vide = pas de tarif pour cette durée : un prix manuel sera demandé au booking.</p>${Object.entries(ACT).filter(([,m])=>!m.off).map(([k,m])=>`<div class="row prow"><div class="grow"><b>${esc(m.name)}</b><small>${esc(m.tier)} · ${S.vehicles.filter(v=>v.model===k).length} machine(s)</small></div><label class="cbox" style="padding:6px 8px;flex:none"><input type="checkbox" ${m.gear?'checked':''} onchange="ACT['${k}'].gear=this.checked;toast('Équipement mis à jour')"><span class="small">Tailles</span></label><div class="prices">${PDUR.filter(([d])=>d!==45||m.p?.[45]!=null).map(([d,,l])=>`<label class="pb"><i>${l}</i><input type="number" min="0" style="width:74px" value="${m.p?.[d]??''}" placeholder="—" onchange="setModelPrice('${k}',${d},this.value)"></label>`).join('')}</div></div>`).join('')}
     ${Object.entries(SAFARI).map(([k,s])=>`<div class="row"><div class="grow"><b>${s[0]}</b></div><input type="number" style="width:110px" value="${s[1]}" onchange="SAFARI['${k}'][1]=+this.value||0;toast('Prix mis à jour')"></div>`).join('')}</div>
    <div class="g">
     ${autoSettingsHtml()}
@@ -1313,9 +1315,9 @@ function fDur(d){const F=S.F;if(d==='custom'){F.durCustom=true;fHard();return}F.
 function fDurSet(min){const F=S.F;min=Math.round(+min||0);if(!(min>0)){toast('La durée doit être positive');fHard();return}
   F.dur=min;F.lines.forEach(l=>{if(l.m&&l.m!==SAF&&!l.custom)l.unit=priceOf(l.m,F.dur)??''});fHard()}
 function fDurHM(){const h=Math.max(0,+($('#durH')?.value)||0),m=Math.max(0,+($('#durM')?.value)||0);fDurSet(h*60+m)}
-const DURS=[30,60,120];
+const DURS=[30,60,90,120];
 function durSelect(F){const custom=F.durCustom||!DURS.includes(F.dur);
-  return `<label class="inl">Durée <select onchange="fDur(this.value)" aria-label="Durée">${DURS.map(d=>`<option value="${d}" ${!custom&&F.dur===d?'selected':''}>${d===30?'30 min':d===60?'1 heure':'2 heures'}</option>`).join('')}<option value="custom" ${custom?'selected':''}>Durée personnalisée…</option></select></label>
+  return `<label class="inl">Durée <select onchange="fDur(this.value)" aria-label="Durée">${DURS.map(d=>`<option value="${d}" ${!custom&&F.dur===d?'selected':''}>${PDUR.find(x=>x[0]===d)[1]}</option>`).join('')}<option value="custom" ${custom?'selected':''}>Durée personnalisée…</option></select></label>
   ${custom?`<span class="inl durhm"><input id="durH" type="number" min="0" inputmode="numeric" value="${Math.floor(F.dur/60)}" aria-label="Heures" onchange="fDurHM()"> h <input id="durM" type="number" min="0" max="59" step="5" inputmode="numeric" value="${F.dur%60}" aria-label="Minutes" onchange="fDurHM()"> min</span>`:''}`}
 /* Ligne sans tarif configuré pour cette durée : prix manuel obligatoire */
 const noTariff=(l,F)=>l.m&&l.m!==SAF&&priceOf(l.m,F.dur)==null;
@@ -1652,7 +1654,7 @@ VIEWS.whatsapp=()=>{
   let thread='<div class="wathread"><div class="empty">Choisis une conversation</div></div>';
   if(sel){const msgs=S.waMsgs.filter(m=>m.phone===sel.id);const draft=sel.draftId&&bk(sel.draftId);const ag=sel.role==='agent'?S.agents[sel.agentId]:null;const perm=!!sel.human,team=!perm&&teamHand(sel),ra=relayAt(sel);
     thread=`<div class="wathread"><div class="card"><div class="wah"><button class="btn ghost sm wab" onclick="S.waSel=null;render()">◀</button><div class="grow"><h2>${esc(convName(sel))}</h2><small class="muted">${esc(sel.phone)} · ${ag?'Agent · commission '+ag.pct+' %':'Client direct · aucune commission'}${!ag&&client(sel.phone)?.member?' · <span class="wm">Wild member</span>':''}${sel.lang?' · '+esc(langName(sel.lang)):''}</small></div></div>
-      <div class="acts">${draft&&draft.status==='draft'?`<button class="btn pri sm" onclick="editBooking('${draft.id}')">Vérifier le booking à valider</button>`:draft?`<button class="btn sm" onclick="openB('${draft.id}')">Voir le booking</button>`:''}${!ag&&(client(sel.phone)||!draft)?`<button class="btn sm" onclick="${client(sel.phone)?`clientDrawer('${esc(client(sel.phone).phone)}')`:`newBooking();S.F.phone='${esc(sel.phone)}';S.F.client='${esc(sel.name||'')}';fHard()`}">${client(sel.phone)?'Fiche client':'Créer un booking'}</button>`:''}${perm||team?`<button class="btn sm ol" onclick="waHuman('${sel.id}',false)">Rendre la main à l'agent IA</button>`:''}${!perm?`<button class="btn sm" onclick="waHuman('${sel.id}',true)">${team?'Garder la main (jamais l\'agent)':'Prendre la main'}</button>`:''}${sel.needsHuman?`<button class="btn sm" onclick="waConv('${sel.id}').needsHuman=false;render()">Marquer comme traité</button>`:''}</div>
+      <div class="acts">${draft&&draft.status==='draft'?`<button class="btn pri sm" onclick="editBooking('${draft.id}')">Vérifier le booking à valider</button>`:draft?`<button class="btn sm" onclick="openB('${draft.id}')">Voir le booking</button>`:''}${!ag&&(client(sel.phone)||!draft)?`<button class="btn sm" onclick="${client(sel.phone)?`clientDrawer('${esc(client(sel.phone).phone)}')`:`newBooking();S.F.phone='${esc(sel.phone)}';S.F.client='${esc(sel.name||'')}';fHard()`}">${client(sel.phone)?'Fiche client':'Créer un booking'}</button>`:''}${perm||team?`<button class="btn sm ol" onclick="waHuman('${sel.id}',false)">Rendre la main à l'agent IA</button>`:''}${waCanAsk(sel,msgs)?`<button class="btn sm ol" onclick="waAskAi('${sel.id}')">Faire répondre l'agent IA</button>`:''}${!perm?`<button class="btn sm" onclick="waHuman('${sel.id}',true)">${team?'Garder la main (jamais l\'agent)':'Prendre la main'}</button>`:''}${sel.needsHuman?`<button class="btn sm" onclick="waConv('${sel.id}').needsHuman=false;render()">Marquer comme traité</button>`:''}</div>
       ${perm?'<div class="note">Tu gères cette conversation : l\'agent IA n\'y répond jamais.</div>':team&&aiLive()?`<div class="note">L'équipe a la main jusqu'à ${isoHM(sel.humanUntil)}. ${relayMin()>0?`Si le client reste ${relayMin()} min sans réponse, l'agent IA prend le relais.${ra?` <b>Client en attente depuis ${isoHM(sel.waitSince)} · relais à ${isoHM(ra)}.</b>`:''}`:'L\'agent IA ne répond pas pendant ce temps.'}</div>`:''}</div>
       <div class="wamsgs" id="wamsgs">${msgs.map(m=>`<div class="bub ${m.dir} ${m.by==='ai'?'ai':''}">${esc(m.text)}<small>${m.dir==='out'?({ai:'Agent IA',phone:'Téléphone'}[m.by]||(String(m.by||'').startsWith('staff')?'Équipe '+esc(String(m.by).slice(6)):'Équipe'))+' · ':''}${isoHM(m.at)}${m.dir==='out'?' · '+({sent:'envoyé',delivered:'distribué',read:'lu',failed:'échec'}[m.status]||m.status||''):''}${m.by==='ai'&&m.relay?' · relais (équipe sans réponse)':m.by==='ai'&&m.ms?' · ⚡ '+secs(m.ms):''}${m.error?' · '+esc(m.error):''}</small></div>`).join('')||'<div class="muted small">Aucun message chargé (30 derniers jours)</div>'}</div>
       <div class="wareply"><textarea id="waText" rows="2" placeholder="Répondre en tant qu'équipe Wild Adventures…"></textarea><button class="btn pri" onclick="waSend()">Envoyer</button></div></div>`}
@@ -1735,6 +1737,13 @@ async function simSend(text){const x=S.sim;if(!x||x.busy)return;const t=(text||(
   x.busy=false;if(S.sim===x&&$('#simmsgs'))simDraw()}
 
 function waOpen(id){S.waSel=id;const c=waConv(id);if(c&&c.unread)c.unread=0;render();const m=$('#wamsgs');if(m)m.scrollTop=m.scrollHeight}
+/* L'équipe confie tout de suite une conversation à l'agent IA : utile quand le client attend et que personne ne peut répondre. */
+const waCanAsk=(c,msgs)=>aiLive()&&['owner','manager','reception'].includes(S.role)&&msgs.length>0&&msgs[msgs.length-1].dir==='in';
+async function waAskAi(id){const c=waConv(id);if(!c)return;if(STORE.demo)return toast('Indisponible en démonstration');if(S._waAsk)return;S._waAsk=true;
+  toast('L\'agent IA prépare sa réponse…');
+  try{await STORE.flush();const r=await STORE.api('/api/cron-feedback?job=wa',{only:id});const x=(r.results||[])[0]||{};
+    toast(r.skipped?'Agent IA : '+r.skipped:x.error?'Agent IA : '+x.error:x.action==='skipped'?'Rien à répondre : le dernier message du client n\'est pas un texte lisible':x.action==='pris ailleurs'?'Une réponse est déjà en cours':r.done?'Réponse de l\'agent IA envoyée':x.action==='ignore'?'L\'agent IA juge que ce message n\'appelle pas de réponse':'Réponse retenue : conversation à traiter par l\'équipe')}
+  catch(e){toast('Agent IA : '+e.message)}finally{S._waAsk=false}}
 function waHuman(id,on){const c=waConv(id);c.human=on;c.waitSince=null;if(!on){c.humanUntil=null;c.needsHuman=false}render();toast(on?'Tu gères cette conversation : l\'agent IA n\'y répondra jamais':'L\'agent IA reprend la conversation')}
 async function waSend(){const c=waConv(S.waSel),t=$('#waText').value.trim();if(!c||!t)return;
   if(STORE.demo){S.waMsgs.push({id:uid(),phone:c.id,dir:'out',text:t,by:'staff:'+ROLES[S.role].name,at:new Date().toISOString(),status:'sent'});c.humanUntil=new Date(Date.now()+(+CFG.aiPauseH||6)*3600e3).toISOString();c.waitSince=null;c.lastText=t;c.lastAt=new Date().toISOString();render();toast('Mode démo : message simulé');return}
@@ -1810,7 +1819,7 @@ function setModelPrice(k,d,v){if(S.role!=='owner')return toast('Réservé à la 
   if(v===''||v==null){delete M.p[d];toast('Tarif '+durLbl(d)+' retiré')}else if(+v>=0){M.p[d]=+v;toast('Prix mis à jour')}else toast('Prix invalide')}
 function modelUse(k){return{bookings:S.bookings.filter(b=>(b.items||{})[k]>0).length,vehicles:S.vehicles.filter(v=>v.model===k).length}}
 function modelsModal(){if(S.role!=='owner')return toast('Réservé à la Direction');
-  const row=([k,M])=>{const u=modelUse(k);return `<div class="row"><div class="grow"><b>${esc(M.name)}</b>${M.off?' <span class="pill p-grey">Archivé</span>':''}<small>${FLEETN[M.fleet]||M.fleet} · ${esc(M.tier)} · ${M.seats} place(s)${M.power?' · '+esc(M.power):''} · ${[[30,'30 min'],[60,'1 h'],[120,'2 h']].filter(([d])=>priceOf(k,d)!=null).map(([d,l])=>l+' '+aed(priceOf(k,d))).join(' · ')||'sans tarif'} · ${u.vehicles} machine(s) · ${u.bookings} booking(s)</small></div><button class="btn sm" onclick="modelModal('${k}')">Modifier</button></div>`};
+  const row=([k,M])=>{const u=modelUse(k);return `<div class="row"><div class="grow"><b>${esc(M.name)}</b>${M.off?' <span class="pill p-grey">Archivé</span>':''}<small>${FLEETN[M.fleet]||M.fleet} · ${esc(M.tier)} · ${M.seats} place(s)${M.power?' · '+esc(M.power):''} · ${PDUR.filter(([d])=>priceOf(k,d)!=null).map(([d])=>durLbl(d)+' '+aed(priceOf(k,d))).join(' · ')||'sans tarif'} · ${u.vehicles} machine(s) · ${u.bookings} booking(s)</small></div><button class="btn sm" onclick="modelModal('${k}')">Modifier</button></div>`};
   const on=Object.entries(ACT).filter(([,M])=>!M.off),off=Object.entries(ACT).filter(([,M])=>M.off);
   modal(mh('Catalogue des modèles',on.length+' actif(s)'+(off.length?' · '+off.length+' archivé(s)':''))+`<div class="sb">
    <p class="small muted" style="margin:0">Un modèle = une référence de catalogue (nom, catégorie, places, tarifs). Les machines physiques sont dans Flotte. Les modèles déjà utilisés ne sont jamais effacés : ils sont archivés.</p>
@@ -1828,7 +1837,7 @@ function modelModal(k,o={}){if(S.role!=='owner')return toast('Réservé à la Di
     <label class="fld"><span>Nombre de places</span><input id="mdp" type="number" min="1" inputmode="numeric" value="${M.seats}"></label>
     <label class="cbox" style="align-self:end"><input type="checkbox" id="mdg" ${M.gear?'checked':''}><span>Tailles équipement à saisir</span></label></div>
    <div class="grp">Tarifs par machine (AED) · vide = pas de tarif, prix manuel au booking</div>
-   <div class="g g3">${[[30,'30 min'],[60,'1 heure'],[120,'2 heures']].map(([d,l])=>`<label class="fld"><span>${l}</span><input id="mdp${d}" type="number" min="0" inputmode="decimal" value="${M.p?.[d]??''}" placeholder="—"></label>`).join('')}</div>
+   <div class="g g3">${PDUR.map(([d,l])=>`<label class="fld"><span>${l}</span><input id="mdp${d}" type="number" min="0" inputmode="decimal" value="${M.p?.[d]??''}" placeholder="—"></label>`).join('')}</div>
    ${k?`<div class="note">${u.vehicles} machine(s) et ${u.bookings} booking(s) utilisent ce modèle. Un renommage s'affiche partout ; les prix déjà saisis sur les bookings ne changent pas.</div>`:''}
   </div><div class="sf">${k?(M.off?`<button class="btn" onclick="modelArchive('${k}',false)">Réactiver</button>`:`<button class="btn" onclick="modelArchive('${k}',true)">Désactiver (archiver)</button>`)+(u.bookings||u.vehicles?'':`<button class="btn exc" onclick="if(this.dataset.sure){modelDelete('${k}')}else{this.dataset.sure=1;this.textContent='Confirmer la suppression'}">Supprimer</button>`):''}<button class="btn ghost" onclick="${o.back==='vehicle'?'vehicleModal()':'modelsModal()'}">Annuler</button><button class="btn pri" onclick="modelSave('${k}')">Enregistrer</button></div>`)}
 function modelCode(short){const base=norm(short).replace(/[^a-z0-9]/g,'').toUpperCase().slice(0,6)||'MOD';let c=base,i=2;while(ACT[c])c=base+(i++);return c}
@@ -1836,12 +1845,12 @@ function modelSave(k){if(S.role!=='owner')return toast('Réservé à la Directio
   const name=$('#mdn').value.trim(),short=$('#mds').value.trim()||name.split('·')[0].trim(),seats=Math.round(+$('#mdp').value||0);
   if(!name)return toast('Indique le nom du modèle');if(!(seats>=1))return toast('Le nombre de places doit être au moins 1');
   const dup=Object.entries(ACT).find(([c,M])=>c!==k&&norm(M.name)===norm(name));if(dup)return toast('Un modèle porte déjà ce nom'+(dup[1].off?' (archivé : réactive-le plutôt)':''));
-  const p={};for(const d of [30,60,120]){const v=$('#mdp'+d).value.trim();if(v==='')continue;if(!(+v>=0))return toast('Tarif '+durLbl(d)+' invalide');p[d]=+v}
+  const p={};for(const [d] of PDUR){const v=$('#mdp'+d).value.trim();if(v==='')continue;if(!(+v>=0))return toast('Tarif '+durLbl(d)+' invalide');p[d]=+v}
   const fleet=$('#mdf').value,tier=$('#mdt').value;
   const data={name,short,fleet,tier,seats,power:$('#mdw').value.trim(),p,gear:$('#mdg').checked};
   let code=k;
   if(k){const M=ACT[k],ch=[];[['Nom',M.name,name],['Nom court',M.short,short],['Catégorie',FLEETN[M.fleet],FLEETN[fleet]],['Gamme',M.tier,tier],['Places',M.seats,seats],['Puissance',M.power||'',data.power]].forEach(([l,a,b])=>{if(String(a??'')!==String(b??''))ch.push(l+' : '+(a||'—')+' → '+(b||'—'))});
-    [30,60,120].forEach(d=>{const a=priceOf(k,d),b=p[d]??null;if(a!==b)ch.push('Tarif '+durLbl(d)+' : '+(a==null?'—':aed(a))+' → '+(b==null?'—':aed(b)))});
+    PDUR.forEach(([d])=>{const a=priceOf(k,d),b=p[d]??null;if(a!==b)ch.push('Tarif '+durLbl(d)+' : '+(a==null?'—':aed(a))+' → '+(b==null?'—':aed(b)))});
     Object.assign(M,data);if(ch.length)(M.log=M.log||[]).push({d:TODAY,t:hm(now()),by:ROLES[S.role].name,x:ch.join(' · ')});}
   else{code=modelCode(short);const same=Object.values(ACT).filter(M=>M.fleet===fleet);
     const rank=same.filter(M=>(priceOf2(M,60)??0)<=(p[60]??0)).reduce((r,M)=>Math.max(r,M.rank||0),0)+0.5;

@@ -443,3 +443,6 @@ img[src^="/brands/"]{border-radius:14px}
 .altypes .btn{flex-direction:column;gap:4px;padding:12px 6px;height:auto;white-space:normal;text-align:center;font-size:12.5px}
 .altypes .btn.on{border-color:var(--crit);background:color-mix(in srgb,var(--crit) 10%,#fff);color:var(--crit)}
 @media(max-width:520px){.altypes{grid-template-columns:repeat(2,1fr)}}
+
+/* Réglages : tarifs par durée sur leur propre ligne (5 durées possibles) */
+.row.prow{flex-wrap:wrap}.prow .prices{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:6px 0}.prow .pb{margin-right:10px}

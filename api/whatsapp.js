@@ -22,10 +22,14 @@ export default async function handler(req, res) {
   const trace = (x) => d.db.putSecret('wa_last_event', JSON.stringify({ at: new Date().toISOString(), ...x })).catch(() => {});
   if (!verifySignature(raw, req.headers['x-hub-signature-256'], process.env.WA_APP_SECRET)) { await trace({ probleme: 'signature invalide (WA_APP_SECRET ?)' }); return send(res, 401, { error: 'signature' }); }
   let body; try { body = JSON.parse(raw); } catch { await trace({ probleme: 'json invalide' }); return send(res, 400, { error: 'json' }); }
-  const { messages, statuses, echoes } = parseWebhook(body);
+  const { messages, statuses, echoes, skipped, fields } = parseWebhook(body);
   if (messages.length && d.claude && d.wa) warm();
   // La trace part en parallèle : elle ne doit pas retarder la réponse au client.
-  const bg = [trace({ messages: messages.length, echoes: echoes.length, statuses: statuses.length, de: messages[0]?.from || '', texte: String(messages[0]?.text || '').slice(0, 60) })];
+  const unread = messages.filter((m) => m.type === 'unavailable').length;
+  const seen = { messages: messages.length, echoes: echoes.length, statuses: statuses.length, de: messages[0]?.from || '', texte: String(messages[0]?.text || '').slice(0, 60), champs: fields.join(','), illisibles: unread, ignores: skipped.slice(0, 6).join(' ') };
+  const bg = [trace(seen)];
+  // Dernier événement inhabituel (message illisible ou d'un type ignoré) : gardé à part, il n'est pas écrasé par le suivant.
+  if (unread || skipped.length) bg.push(d.db.putSecret('wa_last_odd', JSON.stringify({ at: new Date().toISOString(), ...seen })).catch(() => {}));
   const results = [];
   for (const m of messages) {
     try {

@@ -6,7 +6,7 @@ import { withDefaults, calc, svcLabel, agentMsg, aed, digits, dubaiDate, dubaiTi
 import { tx, LANGS } from './texts.js';
 import { TEMPLATE_NAMES } from './templates.js';
 import { notifyAll } from './push.js';
-import { checkAmounts } from './guard.js';
+import { checkAmounts, promoUnits, amounts } from './guard.js';
 
 // Notification téléphone : jamais bloquante.
 export const ping = (d, msg) => notifyAll(d.db, msg).catch((e) => console.error('push:', e.message));
@@ -46,6 +46,9 @@ async function reply(d, conv, text, by = 'ai', extra) {
   pushHist(conv, 'assistant', text);
   conv.lastAt = iso(d); conv.lastText = text;
 }
+
+// Message reçu sans contenu lisible par l'appli (voir parseWebhook) : libellé affiché à l'équipe.
+export const UNREAD = '🔒 Message non lisible dans l’appli (à lire sur le téléphone)';
 
 /* ---------- Message reçu ---------- */
 // Référence de réservation du site (WA-XXXXX) ou message du QR code d'accueil (« check-in »).
@@ -94,14 +97,21 @@ async function handleKeywords(m, conv, cat, d) {
 export async function think(ctx, d, opt = {}) {
   const t0 = Date.now();
   const texts = [...(ctx.history || []).map((h) => h.t), ctx.text, ctx.cat.CFG?.aiInfo || '', ctx.draft ? JSON.stringify(ctx.draft) : ''];
-  const check = (res) => checkAmounts(res.reply, { cat: ctx.cat, texts, pseudo: res.booking || ctx.draftFull ? applyBooking(structuredClone(ctx.draftFull || blankDraft()), res.booking || {}, ctx.cat) : null });
-  let res = await d.claude.decide(ctx, opt);
+  // Promotions officielles : ce que l'équipe a écrit (Réglages, ou message de l'équipe dans la conversation).
+  const teamSaid = (ctx.history || []).filter((h) => h.by === 'team').map((h) => h.t);
+  const trusted = [ctx.cat.CFG?.aiInfo || '', ...teamSaid];
+  const promo = promoUnits(ctx.cat, trusted);
+  for (const t of teamSaid) for (const alts of amounts(t)) for (const n of alts) if (n > 0) promo.add(n); // prix annoncé par l'équipe dans cette conversation
+  // Client direct : un prix par véhicule différent du catalogue n'est gardé que s'il vient d'une promotion officielle ou de l'équipe.
+  const tidy = (res) => { if (ctx.role !== 'agent') for (const it of res.booking?.items || []) if (it.unit_price && !promo.has(it.unit_price)) delete it.unit_price; return res; };
+  const check = (res) => checkAmounts(res.reply, { cat: ctx.cat, texts, trusted, pseudo: res.booking || ctx.draftFull ? applyBooking(structuredClone(ctx.draftFull || blankDraft()), res.booking || {}, ctx.cat) : null });
+  let res = tidy(await d.claude.decide(ctx, opt));
   let g = check(res);
   let passes = 1;
   if (!g.ok) { // montant inconnu du catalogue : second passage plus appliqué, puis blocage si le doute persiste
     passes = 2;
     const fix = `Your previous draft mentioned ${g.bad.map((n) => n + ' AED').join(', ')}, which is neither a catalog price nor a correct total. Recompute from the catalog (unit price × quantity), or leave the amount out and say the team will confirm the price.`;
-    res = await d.claude.decide(ctx, { ...opt, effort: 'medium', think: 'adaptive', note: [opt.note, fix].filter(Boolean).join(' ') });
+    res = tidy(await d.claude.decide(ctx, { ...opt, effort: 'medium', think: 'adaptive', note: [opt.note, fix].filter(Boolean).join(' ') }));
     g = check(res);
     if (!g.ok) { res.blocked = res.reply; res.reply = ''; res.needs_human = true; }
   }
@@ -119,10 +129,11 @@ export async function handleIncoming(m, d) {
   if (dup) return { action: 'duplicate' }; // Meta peut renvoyer le même webhook
   const cat = withDefaults(cfg);
   const inText = m.text || `[${m.type}]`;
+  const shown = m.type === 'unavailable' ? UNREAD : inText; // ce que l'équipe voit dans l'appli
   // Écritures lancées sans attendre (journal, conversation) : une erreur y est notée, jamais laissée sans gestionnaire.
   const pending = [];
   const bg = (p) => { pending.push(p.catch((e) => console.error('whatsapp, écriture en arrière-plan :', e.message))); };
-  bg(logMsg(db, d, { phone: m.from, dir: 'in', text: m.type === 'edit' ? '✏️ ' + (m.text || '(message modifié)') : inText, by: 'contact', waId: m.id }));
+  bg(logMsg(db, d, { phone: m.from, dir: 'in', text: m.type === 'edit' ? '✏️ ' + (m.text || '(message modifié)') : shown, by: 'contact', waId: m.id }));
   const done = async (out) => { await Promise.all(pending); return out; };
   try {
     const conv = conv0 || newConv(m.from);
@@ -131,7 +142,7 @@ export async function handleIncoming(m, d) {
     conv.agentId = agent ? agent.id : '';
     conv.name = agent ? agent.name : conv.name || m.name || '';
     conv.lastAt = conv.lastInAt = iso(d);
-    conv.lastText = inText;
+    conv.lastText = shown;
     conv.unread = (conv.unread || 0) + 1;
     conv.seq = (conv.seq || 0) + 1;
     const seq = conv.seq;
@@ -159,8 +170,11 @@ export async function handleIncoming(m, d) {
       // Note vocale : l'agent demande un message écrit, une fois par demi-journée. Photo, document, position… : rien n'est envoyé.
       const asked = conv.askedTextAt && d.now() - Date.parse(conv.askedTextAt) < 12 * 3600e3;
       if (m.type === 'audio' && !asked) { conv.needsHuman = true; conv.askedTextAt = iso(d); await reply(d, conv, tx(conv.lang).textOnly()); }
+      // Message arrivé sans contenu lisible : l'agent demande au client de le renvoyer, une fois par demi-journée (le suivant arrive lisible).
+      const again = m.type === 'unavailable' && !(conv.askedAgainAt && d.now() - Date.parse(conv.askedAgainAt) < 12 * 3600e3);
+      if (again) { conv.askedAgainAt = iso(d); await reply(d, conv, tx(conv.lang).again()); }
       await db.put('wa_conv', conv.id, conv);
-      return done({ action: m.type === 'audio' && !asked ? 'non_text' : 'media_logged' });
+      return done({ action: m.type === 'audio' && !asked ? 'non_text' : again ? 'asked_again' : 'media_logged' });
     }
 
     if (conv.role === 'client' && conv.stage === 'await_feedback' && conv.feedbackBookingId) {
@@ -224,21 +238,29 @@ async function aiAnswer(conv, m, { cat, agent, d, rx, pending = [], stop, relay 
 /* ---------- Relais : l'équipe a la main, mais le client attend depuis trop longtemps ---------- */
 // Appelé chaque minute (minuterie de la base), à chaque message reçu et par l'appli ouverte. Plusieurs passages peuvent
 // se croiser : chaque conversation est réservée par une écriture conditionnelle avant d'être traitée.
+const ASK_NOTE = `A team member asked you to answer this conversation now. Answer what is still unanswered, using the whole conversation. If the last message needs no answer (thanks, ok, goodbye, an emoji) or is not a customer matter, send nothing: intent "ignore" and reply "".`;
 const RELAY_NOTE = (min) => `The human team was handling this conversation but has not answered the sender's last message(s) for ${min} minutes, so you are taking over now. Answer what is still unanswered, using the whole conversation; a few words of apology for the wait are welcome. If the last message needs no answer (thanks, ok, goodbye, an emoji) or is not a customer matter, send nothing: intent "ignore" and reply "".`;
 
-export async function runRelay(d, { max = 4, budgetMs = 20000, by = 'app' } = {}) {
+// only : numéro d'une conversation que l'équipe confie tout de suite à l'agent (bouton « Faire répondre l'agent IA »).
+export async function runRelay(d, { max = 4, budgetMs = 20000, by = 'app', only = '' } = {}) {
   const t0 = Date.now();
   const db = d.db;
   const cat = await loadCat(db);
   const min = relayMinutes(cat.CFG);
   const tick = Promise.all([db.putSecret('wa_tick', JSON.stringify({ at: iso(d), by })), by === 'cron' ? db.putSecret('wa_tick_cron', iso(d)) : null]).catch(() => {});
   const out = { due: 0, done: 0, results: [] };
-  if (!aiActive(cat.CFG) || !d.claude || !d.wa || !(min > 0)) { await tick; return { ...out, skipped: 'relais inactif' }; }
+  if (!aiActive(cat.CFG) || !d.claude || !d.wa || (!(min > 0) && !only)) { await tick; return { ...out, skipped: aiActive(cat.CFG) ? 'relais inactif' : 'agent IA non activé' }; }
   const limit = new Date(d.now() - min * 60e3).toISOString();
   const stale = new Date(d.now() - 90e3).toISOString(); // une réservation de plus de 90 s vient d'un passage interrompu
-  const due = (await db.list('wa_conv', { 'data->>waitSince': 'lte.' + limit }))
-    .filter((c) => c.waitSince && (!c.relayLock || c.relayLock < stale))
-    .sort((a, b) => a.waitSince.localeCompare(b.waitSince));
+  let due;
+  if (only) { // demande de l'équipe pour une conversation précise : pas de délai, et « Prendre la main » est levé par cette demande
+    const c = await db.get('wa_conv', digits(only));
+    due = c && (!c.relayLock || c.relayLock < stale) ? [{ ...c, human: false, waitSince: c.waitSince || iso(d) }] : [];
+  } else {
+    due = (await db.list('wa_conv', { 'data->>waitSince': 'lte.' + limit }))
+      .filter((c) => c.waitSince && (!c.relayLock || c.relayLock < stale))
+      .sort((a, b) => a.waitSince.localeCompare(b.waitSince));
+  }
   out.due = due.length;
   const agents = due.length ? await db.list('agent') : [];
   for (const c0 of due.slice(0, max)) {
@@ -258,7 +280,7 @@ export async function runRelay(d, { max = 4, budgetMs = 20000, by = 'app' } = {}
         const m = { from: claimed.id, name: claimed.name, text, type: 'text', ts: Date.parse(claimed.lastInAt) || d.now() };
         // Le client a réécrit pendant la réflexion : on recommence au prochain passage. L'équipe a répondu (l'attente est levée) : l'agent s'efface.
         const stop = (f) => ((f.seq || 0) > (claimed.seq || 0) ? 'superseded' : f.human || !f.waitSince ? 'human_took_over' : null);
-        r = await aiAnswer(claimed, m, { cat, agent, d, rx: Date.now(), stop, relay: true, note: RELAY_NOTE(min) });
+        r = await aiAnswer(claimed, m, { cat, agent, d, rx: Date.now(), stop, relay: true, note: only ? ASK_NOTE : RELAY_NOTE(min) });
         if (r.action === 'superseded') await release((f) => ({ relayTries: Math.max(0, (f.relayTries || 1) - 1) }));
         else if (r.action === 'human_took_over') await release({ relayTries: 0 });
       }

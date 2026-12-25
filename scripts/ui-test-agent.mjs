@@ -165,6 +165,57 @@ await T('relais : l\'équipe a la main, client en attente et heure du relais aff
   return (note && badge && buttons && perm && back && never && bub && def && saved && sqlOk) || { note, badge, buttons, perm, back, never, bub, def, saved, sqlOk, btns };
 });
 
+await T('catalogue : tarifs 30 min, 45 min, 1 h, 1 h 30 et 2 h dans la fiche du modèle, dans Réglages et dans le booking', async () => {
+  STORE.demo = true; setRole('owner'); closeModal();
+  const before = JSON.stringify(ACT.KTM.p);
+  modelModal('KTM');
+  const fields = [30, 45, 60, 90, 120].every((d) => !!document.querySelector('#mdp' + d));
+  document.querySelector('#mdp30').value = '275'; document.querySelector('#mdp60').value = '500'; document.querySelector('#mdp90').value = '750'; document.querySelector('#mdp120').value = '800';
+  modelSave('KTM');
+  const saved = JSON.stringify(ACT.KTM.p) === JSON.stringify({ 30: 275, 60: 500, 90: 750, 120: 800 });
+  const log = /Tarif 1 h 30 : — → /.test((ACT.KTM.log || []).slice(-1)[0]?.x || '');
+  const row = /1 h 30 /.test(document.querySelector('#modal').textContent); // ligne du catalogue des modèles
+  closeModal(); go('settings');
+  const html = document.querySelector('#view').innerHTML;
+  const set = html.includes('>1H30<') && !html.includes('>45M<'); // 45 min seulement pour un modèle qui a ce tarif
+  ACT.KTM.p[45] = 400; render();
+  const set45 = document.querySelector('#view').innerHTML.includes('>45M<');
+  delete ACT.KTM.p[45];
+  setModelPrice('KTM', 90, '760');
+  const quick = priceOf('KTM', 90) === 760; setModelPrice('KTM', 90, '750');
+  // booking : 1 h 30 dans la liste des durées, prix du catalogue repris
+  newBooking(); const opts = [...document.querySelectorAll('select[aria-label="Durée"] option')].map((o) => o.textContent);
+  const list = opts.join('|') === '30 min|1 heure|1 h 30|2 heures|Durée personnalisée…';
+  fDur('90'); const dur = S.F.dur === 90 && priceOf('KTM', S.F.dur) === 750;
+  go('today');
+  ACT.KTM.p = JSON.parse(before); ACT.KTM.log.pop();
+  return (fields && saved && log && row && set && set45 && quick && list && dur) || { fields, saved, log, row, set, set45, quick, list, dur, opts };
+});
+
+await T('WhatsApp : « Faire répondre l\'agent IA » quand le client attend ; message illisible affiché tel quel', async () => {
+  STORE.demo = true; setRole('owner'); CFG.aiOn = true; CFG.aiV = 2;
+  const id = '966500001111';
+  S.waConvs = S.waConvs.filter((c) => c.id !== id); S.waMsgs = S.waMsgs.filter((m) => m.phone !== id);
+  S.waConvs.push({ id, phone: '+' + id, role: 'client', name: 'Saud', agentId: '', stage: 'idle', draftId: null, human: false, needsHuman: false, unread: 1, lang: 'en', history: [], lastAt: new Date().toISOString(), lastText: '🔒 Message non lisible dans l’appli (à lire sur le téléphone)' });
+  S.waMsgs.push({ id: 'u1', phone: id, dir: 'in', by: 'contact', text: '🔒 Message non lisible dans l’appli (à lire sur le téléphone)', at: new Date().toISOString() });
+  STORE.demo = false; STORE.features = { ...(STORE.features || {}), whatsapp: true, ai: true };
+  const calls = []; let flushed = 0; const flush0 = STORE.flush; STORE.flush = async () => { flushed++; };
+  STORE.api = async (path, body) => { calls.push({ path, body }); return { due: 1, done: 1, results: [{ id, action: 'question' }] }; };
+  go('whatsapp'); waOpen(id);
+  const v = document.querySelector('#view');
+  const shown = v.textContent.includes('Message non lisible dans l’appli');
+  const btn = [...v.querySelectorAll('.wathread button')].find((b) => b.textContent.trim() === 'Faire répondre l\'agent IA');
+  await waAskAi(id);
+  const asked = calls.length === 1 && calls[0].path === '/api/cron-feedback?job=wa' && calls[0].body.only === id && flushed === 1;
+  const said = /Réponse de l'agent IA envoyée/.test(document.querySelector('#toast')?.textContent || document.body.textContent);
+  // le dernier message vient de l'équipe : plus de bouton ; réception : bouton aussi ; guide : jamais
+  S.waMsgs.push({ id: 'u2', phone: id, dir: 'out', by: 'ai', text: 'Hello', at: new Date(Date.now() + 1000).toISOString() }); render();
+  const gone = ![...document.querySelectorAll('.wathread button')].some((b) => b.textContent.trim() === 'Faire répondre l\'agent IA');
+  STORE.flush = flush0; STORE.demo = true;
+  S.waConvs = S.waConvs.filter((c) => c.id !== id); S.waMsgs = S.waMsgs.filter((m) => m.phone !== id); S.waSel = null; render();
+  return (shown && !!btn && asked && said && gone) || { shown, btn: !!btn, asked, said, gone, calls };
+});
+
 for (const r of res) console.log(r.join(' · '));
 console.log('erreurs JS :', errs.length ? errs : 'aucune');
 console.log(res.filter((r) => r[0] !== 'OK ').length ? 'ÉCHECS' : 'TOUT OK');

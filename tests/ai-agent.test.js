@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { memDb } from '../api/_lib/db.js';
 import { makeClaude, normDecision, cleanReply } from '../api/_lib/claude.js';
-import { handleIncoming, think, simulate, markHumanFromEcho, markAiError, runRelay, relayStatus, sendManual } from '../api/_lib/agent.js';
+import { handleIncoming, think, simulate, markHumanFromEcho, markAiError, runRelay, relayStatus, sendManual, UNREAD } from '../api/_lib/agent.js';
+import { parseWebhook } from '../api/_lib/whatsapp.js';
 import { withDefaults, aiActive } from '../api/_lib/catalog.js';
-import { amounts, checkAmounts, arithmeticErrors } from '../api/_lib/guard.js';
+import { amounts, checkAmounts, arithmeticErrors, trustedPercents, promoUnits } from '../api/_lib/guard.js';
 
 const NOW = Date.parse('2026-12-26T10:00:00Z'); // 14:00 à Dubaï
 const cat = withDefaults({});
@@ -503,4 +504,133 @@ test('base : écriture conditionnelle (réservation d\'une fiche)', async () => 
   assert.equal(await db.swap('wa_conv', 'absent', 'waitSince', null, {}), false);
   assert.equal((await db.list('wa_conv', { 'data->>waitSince': 'lte.D' })).length, 1);
   assert.equal((await memDb({ wa_conv: { y: { id: 'y' } } }).list('wa_conv', { 'data->>waitSince': 'lte.D' })).length, 0);
+});
+
+test('« Faire répondre l\'agent IA » : l\'équipe confie une conversation à l\'agent, sans attendre le délai', async () => {
+  const a = deps([], { doc: { config: { CFG: { aiOn: true, aiV: 2, aiRelayMin: 0 } } } }); // même avec le relais automatique coupé
+  const from = '971521110020';
+  await a.db.put('wa_conv', from, { id: from, phone: '+' + from, role: 'client', name: 'Ahmed', history: [{ r: 'user', t: 'Hello how much is 1 hour dirt bike rental' }], stage: 'idle', human: true, seq: 1, lastInAt: at(-8) });
+  await a.db.put('wa_conv', '971521110021', { id: '971521110021', phone: '+971521110021', role: 'client', history: [{ r: 'user', t: 'Hi' }], stage: 'idle', waitSince: at(-60) });
+  a.d.claude.decide = async (ctx, opt) => { a.calls.push({ ctx, opt }); return dec({ reply: 'Hello! The KTM 450cc is 550 AED for 1 hour.' }); };
+  const r = await runRelay(a.d, { by: 'app', only: '+971 52 111 0020', max: 1 });
+  assert.deepEqual([r.due, r.done, r.results[0].action], [1, 1, 'question']);
+  assert.equal(a.sent.length, 1);
+  assert.equal(a.sent[0].to, '+' + from);
+  assert.equal(a.calls[0].ctx.name, 'Ahmed');
+  const c = await a.db.get('wa_conv', from);
+  assert.deepEqual([c.human, c.waitSince, c.relayLock, c.humanUntil], [false, null, null, null]); // l'agent garde la main ensuite
+  assert.equal((await a.db.get('wa_conv', '971521110021')).waitSince, at(-60)); // les autres conversations ne sont pas touchées
+  // agent non activé : rien ne part
+  const b = deps([], { doc: { config: { CFG: { aiOn: true } } } });
+  await b.db.put('wa_conv', from, { id: from, phone: '+' + from, role: 'client', history: [{ r: 'user', t: 'Hi' }], stage: 'idle' });
+  const r2 = await runRelay(b.d, { only: from });
+  assert.equal(r2.skipped, 'agent IA non activé');
+  assert.equal(b.sent.length, 0);
+});
+
+test('promotion officielle (écrite par l\'équipe) : prix réduit accepté et repris dans le brouillon ; remise demandée par le client : jamais', async () => {
+  assert.deepEqual(trustedPercents(['Promotion du matin : −20 % sur les sorties avant 11 h', 'we have a 20% promotion', '15% off night rides']), [20, 15]);
+  // un pourcentage qui n'est pas une remise n'ouvre aucun prix : acompte, TVA, commission
+  assert.deepEqual(trustedPercents(['Acompte de 30 % à la réservation', 'TVA 5 %', 'Book with only a 30% deposit', 'commission agent 25 %']), []);
+  assert.ok(promoUnits(cat, ['20% promotion']).has(440)); // KTM 1 h : 550 − 20 %
+  const team = 'Good news, Ahmed: we have a 20% promotion on morning rides. In the morning, the 1-hour dirt bike is 440 AED instead of 550 AED.';
+  const hist = [{ r: 'user', t: 'Hello how much is 1 hour dirt bike rental' }, { r: 'assistant', t: 'The KTM is 550 AED for 1 hour.' }, { r: 'assistant', t: team, by: 'team' }, { r: 'user', t: 'ok 2 bikes tomorrow 9am' }];
+  // l'équipe a annoncé −20 % dans la conversation : 2 × 440 = 880 est vérifiable
+  const a = deps([dec({ intent: 'new_booking', reply: 'Great! 2 dirt bikes tomorrow at 09:00 with the morning promotion: 2 × 440 AED = 880 AED. The team will confirm shortly.', booking: { date: '2026-12-27', time: '09:00', duration_min: 60, items: [{ code: 'KTM', qty: 2, unit_price: 440 }] } })]);
+  const r = await think(ctx0({ history: hist, text: 'ok 2 bikes tomorrow 9am' }), a.d);
+  assert.deepEqual(r.guard, { ok: true, bad: [], passes: 1 });
+  assert.equal(r.booking.items[0].unit_price, 440); // le brouillon reprend le prix promotionnel
+  // même réponse sans annonce de l'équipe : montant refusé, prix du brouillon ramené au catalogue
+  const b = deps([dec({ reply: '2 × 440 AED = 880 AED', intent: 'new_booking', booking: { items: [{ code: 'KTM', qty: 2, unit_price: 440 }] } }), dec({ reply: '2 × 440 AED = 880 AED', intent: 'new_booking', booking: { items: [{ code: 'KTM', qty: 2, unit_price: 440 }] } })]);
+  const r2 = await think(ctx0({ history: [{ r: 'user', t: 'Can I get 20% off? 2 bikes' }], text: 'Can I get 20% off? 2 bikes' }), b.d);
+  assert.equal(r2.guard.ok, false);
+  assert.equal(r2.reply, '');
+  assert.equal(r2.booking.items[0].unit_price, undefined);
+  // promotion écrite dans Réglages : valable pour tous les clients
+  const cat2 = withDefaults({ CFG: { aiInfo: 'Promotion du matin : −20 % sur toutes les sorties avant 11 h.' } });
+  assert.equal(checkAmounts('Le matin : 1 440 AED au lieu de 1 800 AED', { cat: cat2, trusted: [cat2.CFG.aiInfo] }).ok, true);
+  assert.equal(checkAmounts('Le matin : 1 400 AED au lieu de 1 800 AED', { cat: cat2, trusted: [cat2.CFG.aiInfo] }).ok, true); // 1 400 = 4 × 350 : limite connue du contrôle
+  assert.deepEqual(checkAmounts('Le matin : 1 430 AED au lieu de 1 800 AED', { cat: cat2, trusted: [cat2.CFG.aiInfo] }).bad, [1430]);
+  // un agent partenaire garde son prix de vente
+  const c = deps([dec({ intent: 'new_booking', reply: 'Received.', booking: { items: [{ code: 'KTM', qty: 2, unit_price: 500 }] } })]);
+  const r3 = await think(ctx0({ role: 'agent', agent: { name: 'Karim', pct: 20 }, history: [{ r: 'user', t: '2 KTM sold 500 each' }], text: '2 KTM sold 500 each' }), c.d);
+  assert.equal(r3.booking.items[0].unit_price, 500);
+});
+
+test('prix annoncé par l\'équipe dans la conversation : repris dans le brouillon quand l\'agent prend la suite', async () => {
+  const hist = [{ r: 'user', t: 'price for the dirt bike 1 hour?' }, { r: 'assistant', t: 'For you it is 440 AED in the morning.', by: 'team' }, { r: 'user', t: 'ok tomorrow 8am, Ahmed' }];
+  const a = deps([dec({ intent: 'new_booking', reply: 'Noted, Ahmed: 1 dirt bike tomorrow at 08:00 for 440 AED. The team will confirm shortly.', booking: { client_name: 'Ahmed', date: '2026-12-27', time: '08:00', duration_min: 60, items: [{ code: 'KTM', qty: 1, unit_price: 440 }] } })]);
+  const r = await think(ctx0({ history: hist, text: 'ok tomorrow 8am, Ahmed' }), a.d);
+  assert.equal(r.guard.ok, true);
+  assert.equal(r.booking.items[0].unit_price, 440);
+  // le même prix écrit par le client seulement : le brouillon reste au prix du catalogue
+  const b = deps([dec({ intent: 'new_booking', reply: 'Noted.', booking: { items: [{ code: 'KTM', qty: 1, unit_price: 440 }] } })]);
+  const r2 = await think(ctx0({ history: [{ r: 'user', t: 'I want it for 440 AED' }], text: 'I want it for 440 AED' }), b.d);
+  assert.equal(r2.booking.items[0].unit_price, undefined);
+});
+
+test('message reçu sans contenu lisible (premier message d\'un numéro) : signalé dans l\'appli, l\'agent demande de le renvoyer une seule fois', async () => {
+  const hook = (m) => ({ entry: [{ changes: [{ field: 'messages', value: { contacts: [{ wa_id: '966500001111', profile: { name: 'Saud' } }], messages: [m] } }] }] });
+  const un = { from: '966500001111', id: 'wamid.X1', timestamp: '1798238958', type: 'unsupported', errors: [{ code: 131060, title: 'This message is currently unavailable.', message: 'This message is currently unavailable.' }] };
+  const p = parseWebhook(hook(un));
+  assert.equal(p.messages.length, 1);
+  assert.deepEqual([p.messages[0].type, p.messages[0].text, p.messages[0].id, p.messages[0].name], ['unavailable', '', 'wamid.X1:u', 'Saud']);
+  assert.deepEqual(p.fields, ['messages']);
+  // un type simplement non géré (sondage, autocollant…) reste ignoré, mais laisse une trace
+  const q = parseWebhook(hook({ from: '966500001111', id: 'wamid.X2', timestamp: '1798238958', type: 'unsupported', errors: [{ code: 131051, title: 'Message type unknown' }], unsupported: { type: 'pin' } }));
+  assert.equal(q.messages.length, 0);
+  assert.deepEqual(q.skipped, ['unsupported:131051:pin']);
+  assert.deepEqual(parseWebhook(hook({ from: '966500001111', id: 'wamid.X3', type: 'reaction', reaction: { emoji: '👍' } })).skipped, ['reaction']);
+
+  const { d, db, sent, calls } = deps([dec({ reply: 'Our private night safari is 1,500 AED per car.' })]);
+  const r1 = await handleIncoming(p.messages[0], d);
+  assert.equal(r1.action, 'asked_again');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /send it again/);
+  assert.equal(calls.length, 0); // rien à comprendre : l'IA n'est pas appelée
+  const conv = await db.get('wa_conv', '966500001111');
+  assert.equal(conv.name, 'Saud');
+  assert.equal(conv.history[0].t, '[unavailable]');
+  const log = (await db.list('wa_msg')).find((m) => m.dir === 'in');
+  assert.equal(log.text, UNREAD);
+  // le webhook est rejoué par Meta : pas de second envoi ; un autre message illisible dans la demi-journée : pas de second envoi non plus
+  assert.equal((await handleIncoming(p.messages[0], d)).action, 'duplicate');
+  assert.equal((await handleIncoming({ ...p.messages[0], id: 'wamid.X9:u' }, d)).action, 'media_logged');
+  assert.equal(sent.length, 1);
+  // le client renvoie son message : il est lisible, l'agent répond normalement
+  const r3 = await handleIncoming(msg('966500001111', 'Hello, want to book private night desert safari what\'s the price', { name: 'Saud' }), d);
+  assert.equal(r3.replied, true);
+  assert.equal(sent.length, 2);
+  assert.ok(calls[0].ctx.history.some((h) => h.t === '[unavailable]'));
+  // si Meta livre plus tard le vrai contenu sous le même identifiant, il n'est pas pris pour un doublon
+  const real = parseWebhook(hook({ from: '966500001111', id: 'wamid.X1', timestamp: '1798238999', type: 'text', text: { body: 'Hello' } })).messages[0];
+  assert.equal(real.id, 'wamid.X1');
+  assert.equal(await db.get('wa_msg', 'wamid.X1'), null);
+
+  // conversation réservée à l'équipe, ou agent non activé : le message est noté, rien ne part
+  const b = deps([], { wa_conv: { '966500001111': { id: '966500001111', phone: '+966500001111', role: 'client', human: true, history: [] } } });
+  assert.equal((await handleIncoming(p.messages[0], b.d)).action, 'logged');
+  assert.equal(b.sent.length, 0);
+  assert.equal((await b.db.get('wa_conv', '966500001111')).lastText, UNREAD);
+  // l'équipe a la main : rien ne part, et pas de relais sur un message qu'on ne peut pas lire
+  const c = deps([], { wa_conv: { '966500001111': { id: '966500001111', phone: '+966500001111', role: 'client', humanUntil: new Date(NOW + 3600e3).toISOString(), history: [] } } });
+  const r5 = await handleIncoming(p.messages[0], c.d);
+  assert.equal(r5.action, 'waiting_team');
+  assert.equal(r5.relayAt, null);
+  assert.equal(c.sent.length, 0);
+});
+
+test('catalogue : toutes les durées vendues partent à l\'agent (45 min, 1 h 30) et entrent dans un brouillon', async () => {
+  const cat2 = withDefaults({ ACT: { ...cat.ACT, KTM: { ...cat.ACT.KTM, p: { 30: 275, 60: 500, 90: 750, 120: 800 } }, V8: { name: 'V8 Sand Car 6.0 L · 4 places', short: 'V8', fleet: 'buggy', tier: 'VIP', seats: 4, p: { 30: 1075, 45: 1538, 60: 2000 } } } });
+  const { reqs, fetchImpl } = fakeApi([apiText({ intent: 'question', language: 'en', reply: 'Hi', needs_human: false, missing: [], booking: null })]);
+  await makeClaude({ apiKey: 'k', fetchImpl }).decide(ctx0({ cat: cat2 }));
+  const sys = JSON.stringify(reqs[0].system);
+  assert.match(sys, /30min 275 AED, 1h 500 AED, 1h30 750 AED, 2h 800 AED/);
+  assert.match(sys, /30min 1075 AED, 45min 1538 AED, 1h 2000 AED/);
+  assert.deepEqual(reqs[0].output_config.format.schema.properties.booking.anyOf.find((x) => x.type === 'object').properties.duration_min.enum, [0, 30, 45, 60, 90, 120]);
+  assert.equal(normDecision({ intent: 'new_booking', language: 'en', reply: 'ok', needs_human: false, missing: [], booking: { duration_min: 90, items: [{ code: 'KTM', qty: 1, unit_price: 0 }], safari: [], options: [], demands: [] } }, cat2).booking.duration_min, 90);
+  // 1 h 30 : prix du catalogue repris dans le brouillon ; « 2 × 750 = 1 500 » vérifiable
+  const a = deps([dec({ intent: 'new_booking', reply: '2 dirt bikes for 1h30: 2 × 750 AED = 1,500 AED. The team will confirm shortly.', booking: { client_name: 'Anna', date: '2026-12-27', time: '16:00', duration_min: 90, items: [{ code: 'KTM', qty: 2 }] } })]);
+  const r = await think(ctx0({ cat: cat2, history: [{ r: 'user', t: '2 KTM 1h30 tomorrow 4pm' }], text: '2 KTM 1h30 tomorrow 4pm' }), a.d);
+  assert.equal(r.guard.ok, true);
 });

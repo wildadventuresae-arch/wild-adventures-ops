@@ -10,15 +10,30 @@ export function verifySignature(raw, header, secret) {
   return got.length === expected.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(expected));
 }
 
+// Compte relié en gardant l'appli WhatsApp Business sur le téléphone : le premier message d'un numéro peut arriver sans
+// contenu lisible par l'API (type « unsupported », erreur 131060 « This message is currently unavailable »).
+// Il est lisible sur le téléphone, pas ici : on le signale au lieu de l'ignorer.
+const isUnavailable = (m) => {
+  if (m?.type !== 'unsupported' || !m.from) return false;
+  const e = m.errors?.[0] || {};
+  return e.code === 131060 || /unavailable/i.test([e.title, e.message, e.error_data?.details].join(' '));
+};
+
 // Transforme le webhook Meta en listes simples.
 export function parseWebhook(body) {
-  const messages = [], statuses = [], echoes = [];
+  const messages = [], statuses = [], echoes = [], skipped = [], fields = [];
   for (const entry of body?.entry || []) {
     for (const ch of entry.changes || []) {
       const v = ch.value || {};
+      if (ch.field && !fields.includes(ch.field)) fields.push(ch.field);
       const names = Object.fromEntries((v.contacts || []).map((c) => [c.wa_id, c.profile?.name || '']));
       for (const m of v.messages || []) {
-        if (['reaction', 'unsupported', 'system', 'revoke'].includes(m.type)) continue; // un emoji en réaction n'appelle pas de réponse
+        // « :u » : si Meta livre plus tard le vrai contenu sous le même identifiant, il ne sera pas pris pour un doublon
+        if (isUnavailable(m)) { messages.push({ id: m.id + ':u', from: m.from, name: names[m.from] || '', type: 'unavailable', text: '', ts: +m.timestamp * 1000 || Date.now() }); continue; }
+        if (['reaction', 'unsupported', 'system', 'revoke'].includes(m.type)) { // un emoji en réaction n'appelle pas de réponse
+          skipped.push([m.type, m.errors?.[0]?.code, m.unsupported?.type].filter(Boolean).join(':'));
+          continue;
+        }
         const text = m.type === 'text' ? m.text?.body
           : m.type === 'button' ? m.button?.text
           : m.type === 'interactive' ? (m.interactive?.button_reply?.title || m.interactive?.list_reply?.title)
@@ -31,7 +46,7 @@ export function parseWebhook(body) {
       if (ch.field === 'smb_message_echoes') for (const e of v.message_echoes || []) echoes.push({ to: e.to, text: e.text?.body || '' });
     }
   }
-  return { messages, statuses, echoes };
+  return { messages, statuses, echoes, skipped, fields };
 }
 
 const WINDOW = 24 * 3600e3;

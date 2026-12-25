@@ -38,13 +38,43 @@ function numbersIn(text) {
   return out;
 }
 
-export function allowedAmounts({ cat, pseudo, texts = [] }) {
-  const ok = new Set([0]);
+// Promotions officielles : pourcentages écrits par l'équipe (Réglages > « Ce que l'agent doit savoir », ou message de l'équipe
+// dans la conversation). Jamais ceux écrits par le client : « 50 % de remise ? » ne rend aucun prix valable.
+const PROMO = /\boff\b|discount|promo|remise|r[ée]duc|rabais|\bsale\b|\bsav(?:e|ing)|cheaper|moins cher|خصم|تخفيض|скидк|rabatt|descuento|sconto|desconto|优惠|折扣/i;
+export function trustedPercents(trusted = []) {
+  const out = new Set();
+  for (const t of trusted) {
+    const s = ascii(t);
+    for (const m of s.matchAll(/([−–-]\s?)?(\d{1,2})(?:[.,]\d)?\s*%/g)) {
+      const p = +m[2];
+      if (p < 1 || p > 90) continue;
+      // « −20 % », « 20% off », « promotion de 20 % » : oui. « acompte de 20 % », « TVA 5 % » : non.
+      const around = s.slice(Math.max(0, m.index - 40), m.index + m[0].length + 30);
+      if (m[1] || PROMO.test(around)) out.add(p);
+    }
+  }
+  return [...out];
+}
+const catalogPrices = (cat) => {
   const prices = new Set();
   for (const a of Object.values(cat.ACT || {})) for (const v of Object.values(a.p || {})) if (v !== '' && v != null && +v > 0) prices.add(+v);
   for (const v of Object.values(cat.SAFARI || {})) if (+v[1] > 0) prices.add(+v[1]);
   for (const v of Object.values(cat.OPTIONS || {})) if (+v[1] > 0) prices.add(+v[1]);
-  for (const p of prices) for (let q = 1; q <= 40; q++) ok.add(Math.round(p * q * 100) / 100);
+  return prices;
+};
+const r2 = (n) => Math.round(n * 100) / 100;
+// Prix unitaires après promotion officielle (prix du catalogue − x %) : seuls prix « spéciaux » acceptés dans un brouillon de client direct.
+export function promoUnits(cat, trusted = []) {
+  const out = new Set();
+  for (const pct of trustedPercents(trusted)) for (const p of catalogPrices(cat)) out.add(r2(p * (100 - pct) / 100));
+  return out;
+}
+
+export function allowedAmounts({ cat, pseudo, texts = [], trusted = [] }) {
+  const ok = new Set([0]);
+  const prices = catalogPrices(cat);
+  for (const p of prices) for (let q = 1; q <= 40; q++) ok.add(r2(p * q));
+  for (const u of promoUnits(cat, trusted)) for (let q = 1; q <= 40; q++) ok.add(r2(u * q)); // prix du catalogue après une promotion officielle
   if (pseudo) { const c = calc(cat, pseudo); for (const v of [c.act, c.actNet, c.opt, c.total, c.rest, c.paid]) ok.add(v); }
   for (const t of texts) for (const n of numbersIn(t)) ok.add(n);
   return ok;

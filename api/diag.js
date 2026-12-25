@@ -58,6 +58,8 @@ export default async function handler(req, res) {
     try { const le = await db.getSecret('wa_last_error'); out.derniereErreurIA = le ? JSON.parse(le) : null; } catch { /* rien */ }
     // Dernier événement reçu par le webhook (preuve que Meta livre, ou pas).
     try { const last = await db.getSecret('wa_last_event'); out.dernierEvenement = last ? JSON.parse(last) : 'aucun événement reçu depuis la mise en place de la trace'; } catch (e) { out.dernierEvenement = { error: e.message }; }
+    // Dernier message illisible ou ignoré (premier message d'un numéro, type non géré…).
+    try { const odd = await db.getSecret('wa_last_odd'); out.dernierInhabituel = odd ? JSON.parse(odd) : null; } catch { /* rien */ }
     return send(res, 200, out);
   } catch (e) { return fail(res, e); }
 }
