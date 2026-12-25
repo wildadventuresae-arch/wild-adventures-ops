@@ -40,6 +40,10 @@ const TIERS=[['VIP','buggy'],['Best seller','buggy'],['Good deal','buggy'],['Aut
 const INCL={buggy:'Inclus : rafraîchissement, protection, musique, sandboard',quad:'Inclus : rafraîchissement, protection',bike:'Inclus : rafraîchissement, protection'};
 const priceOf=(m,d)=>{const v=ACT[m]?.p?.[d];return v===''||v==null?null:+v};
 /* Durées : 30 min, 1 h, 2 h ou personnalisée (minutes > 0) */
+/* Promotion du matin et de la nuit (Réglages) : départ entre 06:00 et 10:00, ou entre 20:00 et 02:59. Sur les véhicules seulement. */
+const inPromo=t=>{const m=/^(\d{1,2}):(\d{2})/.exec(t||'');if(!m)return false;const x=+m[1]*60+ +m[2];return(x>=360&&x<=600)||x>=1200||x<=179};
+const promoPct=t=>{const p=+CFG.promoPct||0;return p>0&&p<=90&&inPromo(t)?p:0};
+const rateOf=(m,d,t)=>{const p=priceOf(m,d),pc=promoPct(t);return p==null?null:pc?Math.round(p*(100-pc))/100:p};
 const durLbl=m=>{m=Math.round(+m||0);const h=Math.floor(m/60),mi=m%60;return h?h+' h'+(mi?' '+String(mi).padStart(2,'0'):''):mi+' min'};
 /* Durées qui ont un tarif au catalogue : [minutes, libellé, étiquette courte]. 45 min ne sert qu'à certains modèles (V8). */
 const PDUR=[[30,'30 min','30M'],[45,'45 min','45M'],[60,'1 heure','1H'],[90,'1 h 30','1H30'],[120,'2 heures','2H']];
@@ -57,7 +61,7 @@ const SAFARI={adult:['Safari adulte',350],vip:['Safari adulte VIP',450],child:['
 const OPTIONS={transport:['Transport aller-retour',500],bbq:['Barbecue',150],breakfast:['Breakfast morning',120],gopro:['Photos & vidéo GoPro',150],camel:['Balade à dos de chameau',50],tent:['Tente VIP privée',300]};
 const STORAGE={buggy:{name:'Buggy',storage:1500,wash:2000,cap:20},quad:{name:'Quad',storage:800,wash:1200,cap:12},bike:{name:'Dirt bike',storage:500,wash:800,cap:8}};
 const STORAGE_SERVICES={bbq:'Location BBQ livrée dans les dunes',setup:'Installation tente + assises + BBQ dans les dunes'};
-const CFG={member:20,ext:650,pre:30,late:15,aiOn:true,aiV:0,aiInfo:'',aiPauseH:6,aiRelayMin:15,reviewUrl:'',ownerWa:'',feedbackAgents:true};
+const CFG={promoPct:0,member:20,ext:650,pre:30,late:15,aiOn:true,aiV:0,aiInfo:'',aiPauseH:6,aiRelayMin:15,reviewUrl:'',ownerWa:'',feedbackAgents:true};
 /** L'agent IA répond sur le vrai numéro : case cochée ET activation confirmée dans Réglages (après la réparation de décembre 2026). */
 const aiLive=()=>!!(CFG.aiOn&&+CFG.aiV>=2);
 /** Délai laissé à l'équipe avant que l'agent IA prenne le relais (minutes, 0 = jamais). */
@@ -903,6 +907,7 @@ VIEWS.settings=()=>`<div class="ph"><div><h1>Réglages</h1><p>Tarifs, options, s
     ${autoSettingsHtml()}
     <div class="card"><h3>Options (100 % Wild, sans commission)</h3>${Object.entries(OPTIONS).map(([k,o])=>`<div class="row"><div class="grow"><b>${o[0]}</b></div><input type="number" style="width:110px" value="${o[1]}" onchange="OPTIONS['${k}'][1]=+this.value||0;toast('Prix mis à jour')"></div>`).join('')}</div>
     <div class="card"><h3>Règles</h3>
+     <div class="row"><div class="grow"><b>Promo matin et nuit (%)</b><small>Départ entre 6 h et 10 h, ou entre 20 h et 3 h. Sur buggies, quads et dirt bikes. Appliquée toute seule au booking et par l'agent IA. 0 = aucune.</small></div><input type="number" min="0" max="90" style="width:90px" value="${+CFG.promoPct||0}" onchange="CFG.promoPct=Math.max(0,Math.min(90,+this.value||0));render();toast('Promotion mise à jour')"></div>
      <div class="row"><div class="grow"><b>Remise Wild member</b><small>Sur toutes les activités (pas les options)</small></div><input type="number" style="width:90px" value="${CFG.member}" onchange="CFG.member=+this.value||0;toast('Remise mise à jour')"><b>%</b></div>
      <div class="row"><div class="grow"><b>Coût véhicule partenaire</b></div><input type="number" style="width:110px" value="${CFG.ext}" onchange="CFG.ext=+this.value||0"></div>
      <div class="row"><div class="grow"><b>Alerte avant départ</b></div><input type="number" style="width:90px" value="${CFG.pre}" onchange="CFG.pre=+this.value||0"><b>min</b></div>
@@ -1295,7 +1300,7 @@ function newBooking(phone){const c=phone?client(phone):null;const d=S.bkDay>=TOD
   S.F={date:d,time:d===TODAY?hm(ceil5(now()+10)):'16:00',dur:60,phone:c?.phone||'',client:c?.name||'',member:!!c?.member,lines:[newLine()],options:[],demands:[],pays:[],agentId:'',channel:'WhatsApp',notes:'',gear:{},ext:{},why:'',saved:false,notify:true,overAction:'',overMode:'cash'};
   go('new')}
 function editBooking(id){const b=bk(id);
-  const lines=fleetItems(b).map(([m,q])=>{const p=priceOf(m,b.dur);return{m,qty:q,unit:unitOf(b,m),custom:p!=null&&b.unit[m]!=null&&+b.unit[m]!==p}});
+  const lines=fleetItems(b).map(([m,q])=>{const p=rateOf(m,b.dur,b.time);return{m,qty:q,unit:unitOf(b,m),custom:p!=null&&b.unit[m]!=null&&+b.unit[m]!==p}});
   if(isSafari(b))lines.push({m:SAF,items:Object.fromEntries(Object.keys(SAFARI).map(k=>[k,{qty:b.safari[k]||0,unit:sPrice(b,k)}]))});
   S.F={id,date:b.date,time:b.time,dur:b.dur,phone:b.phone,client:b.client,clientId:b.clientId||(client(b.phone)?uidOf(client(b.phone)):''),member:b.member,lines:lines.length?lines:[newLine()],options:b.options.map(k=>({k,price:oPrice(b,k)})),demands:b.demands.map(d=>({...d})),pays:b.pays.map(p=>({...p})),agentId:b.agentId,channel:b.channel,notes:b.notes,gear:JSON.parse(JSON.stringify(b.gear||{})),ext:{...b.ext},why:'',saved:false,draft:b.status==='draft',notify:b.status==='draft',overAction:'',overMode:'cash',avoir0:r2((b.avoirs||[]).reduce((s,a)=>s+a.amount,0))};
   go('new')}
@@ -1309,11 +1314,12 @@ function fSet(path,val,hard){const ks=path.split('.');let o=S.F;ks.slice(0,-1).f
 function fHard(){const y=window.scrollY;render();window.scrollTo(0,y)}
 function fLineModel(i,m){const F=S.F,l=F.lines[i];if(m&&m!==l.m&&F.lines.some((x,j)=>j!==i&&x.m===m)){toast(m===SAF?'Le safari est déjà dans la liste':'Cette machine est déjà dans la liste : augmente le nombre');fHard();return}
   if(m===SAF){F.lines[i]={m:SAF,items:Object.fromEntries(Object.keys(SAFARI).map(k=>[k,{qty:k==='adult'?1:0,unit:SAFARI[k][1]}]))}}
-  else F.lines[i]={m,qty:l.qty||1,unit:m?priceOf(m,F.dur)??'':'',custom:false};
+  else F.lines[i]={m,qty:l.qty||1,unit:m?rateOf(m,F.dur,F.time)??'':'',custom:false};
   fHard()}
 function fDur(d){const F=S.F;if(d==='custom'){F.durCustom=true;fHard();return}F.durCustom=false;fDurSet(+d)}
 function fDurSet(min){const F=S.F;min=Math.round(+min||0);if(!(min>0)){toast('La durée doit être positive');fHard();return}
-  F.dur=min;F.lines.forEach(l=>{if(l.m&&l.m!==SAF&&!l.custom)l.unit=priceOf(l.m,F.dur)??''});fHard()}
+  F.dur=min;fRates();fHard()}
+function fRates(){const F=S.F;F.lines.forEach(l=>{if(l.m&&l.m!==SAF&&!l.custom)l.unit=rateOf(l.m,F.dur,F.time)??''})}
 function fDurHM(){const h=Math.max(0,+($('#durH')?.value)||0),m=Math.max(0,+($('#durM')?.value)||0);fDurSet(h*60+m)}
 const DURS=[30,60,90,120];
 function durSelect(F){const custom=F.durCustom||!DURS.includes(F.dur);
@@ -1321,8 +1327,8 @@ function durSelect(F){const custom=F.durCustom||!DURS.includes(F.dur);
   ${custom?`<span class="inl durhm"><input id="durH" type="number" min="0" inputmode="numeric" value="${Math.floor(F.dur/60)}" aria-label="Heures" onchange="fDurHM()"> h <input id="durM" type="number" min="0" max="59" step="5" inputmode="numeric" value="${F.dur%60}" aria-label="Minutes" onchange="fDurHM()"> min</span>`:''}`}
 /* Ligne sans tarif configuré pour cette durée : prix manuel obligatoire */
 const noTariff=(l,F)=>l.m&&l.m!==SAF&&priceOf(l.m,F.dur)==null;
-const spTxt=(l,F)=>!l.m||l.m===SAF?'':noTariff(l,F)?(+l.unit>0?'Prix manuel (aucun tarif '+durLbl(F.dur)+')':'<span class="t-crit">Aucun tarif pour '+durLbl(F.dur)+' : saisis le prix</span>'):l.custom?'Prix spécial · habituel '+aed(priceOf(l.m,F.dur)):'';
-function fUnit(i,v){const l=S.F.lines[i];l.unit=v;const p=priceOf(l.m,S.F.dur);l.custom=p!=null&&+v!==p;fSoft()}
+const spTxt=(l,F)=>!l.m||l.m===SAF?'':noTariff(l,F)?(+l.unit>0?'Prix manuel (aucun tarif '+durLbl(F.dur)+')':'<span class="t-crit">Aucun tarif pour '+durLbl(F.dur)+' : saisis le prix</span>'):l.custom?'Prix spécial · habituel '+aed(rateOf(l.m,F.dur,F.time)):promoPct(F.time)?'Promo −'+promoPct(F.time)+' % (départ 6 h–10 h ou 20 h–3 h) · plein tarif '+aed(priceOf(l.m,F.dur)):'';
+function fUnit(i,v){const l=S.F.lines[i];l.unit=v;const p=rateOf(l.m,S.F.dur,S.F.time);l.custom=p!=null&&+v!==p;fSoft()}
 function fPhone(v){S.F.phone=v;fSoft()}
 function fUseClient(p){const c=client(p);S.F.phone=c.phone;S.F.client=c.name;S.F.member=c.member;S.F.clientId=uidOf(c);fHard()}
 /* Recherche dans le registre : nom (dès 2 lettres, sans majuscules ni accents) ou téléphone (dès 4 chiffres) */
@@ -1341,8 +1347,8 @@ function fAdd(kind){const F=S.F,c=calc(fBooking(F));
   fHard()}
 function fDel(kind,i){const F=S.F;({line:F.lines,opt:F.options,dem:F.demands,pay:F.pays})[kind].splice(i,1);if(kind==='line'&&!F.lines.length)F.lines.push(newLine());fHard()}
 function fOpt(i,k){const F=S.F;if(F.options.some((o,j)=>j!==i&&o.k===k)){toast('Option déjà ajoutée');fHard();return}F.options[i]={k,price:OPTIONS[k][1]};fHard()}
-function fApply(i){const F=S.F,o=F._opts[i];if(o.wait)F.time=hm(o.time);if(Object.keys(o.ext).length)F.ext={...o.ext};
-  if(o.kind==='model'){const old=F.lines.filter(l=>l.m===SAF||!l.m);F.lines=[...Object.entries(o.items).map(([m,q])=>({m,qty:q,unit:priceOf(m,F.dur),custom:false})),...old]}
+function fApply(i){const F=S.F,o=F._opts[i];if(o.wait){F.time=hm(o.time);fRates()}if(Object.keys(o.ext).length)F.ext={...o.ext};
+  if(o.kind==='model'){const old=F.lines.filter(l=>l.m===SAF||!l.m);F.lines=[...Object.entries(o.items).map(([m,q])=>({m,qty:q,unit:rateOf(m,F.dur,F.time),custom:false})),...old]}
   F.saved=true;toast('Solution appliquée');fHard()}
 function fLost(){const v=calc(fBooking(S.F)).total;S.lost+=v;S.F=null;toast('Revenu perdu enregistré : '+aed(v));go('booking')}
 /* Trop-perçu : quand les paiements dépassent le nouveau total, on ne les efface jamais — on rembourse ou on crée un avoir explicite */
@@ -1414,7 +1420,7 @@ VIEWS.new=()=>{
      <label class="fld"><span>Téléphone / WhatsApp</span><input value="${esc(F.phone)}" inputmode="tel" placeholder="+971 5X XXX XXXX" oninput="fPhone(this.value)"></label>
      <label class="fld"><span>Nom du client</span><input value="${esc(F.client)}" placeholder="Nom du client" oninput="S.F.client=this.value;fSoft()"></label>
      <label class="fld"><span>Date</span><input type="date" value="${F.date}" onchange="S.F.date=this.value||TODAY;fHard()"></label>
-     <label class="fld"><span>Heure</span><input type="time" step="300" value="${F.time}" onchange="S.F.time=this.value;fHard()"></label></div>
+     <label class="fld"><span>Heure</span><input type="time" step="300" value="${F.time}" onchange="S.F.time=this.value;fRates();fHard()"></label></div>
      <div id="fclient" class="fhint">${fClientHint()}</div></div>
    <div class="card"><h3>Machines et safari<span class="durbox">${durSelect(F)}</span></h3>
      <div class="fr fh"><span>Machine</span><span>Nb</span><span>Prix unité</span><span class="ftot">Total</span><span></span></div>

@@ -216,6 +216,26 @@ await T('WhatsApp : « Faire répondre l\'agent IA » quand le client attend ; m
   return (shown && !!btn && asked && said && gone) || { shown, btn: !!btn, asked, said, gone, calls };
 });
 
+await T('promo matin et nuit : réglage, prix réduit dans le booking selon l\'heure, plein tarif en journée, prix spécial conservé', async () => {
+  STORE.demo = true; setRole('owner'); closeModal(); go('settings');
+  const inp = [...document.querySelectorAll('#view .row')].find((r) => r.textContent.includes('Promo matin et nuit'))?.querySelector('input');
+  if (!inp) return 'réglage absent';
+  inp.value = '20'; inp.onchange();
+  const full = priceOf('KTM', 60);
+  newBooking(); S.F.time = '08:00';
+  S.F.lines = [{ m: 'KTM', qty: 1, unit: rateOf('KTM', 60, '08:00'), custom: false }]; fHard();
+  const promoTxt = document.querySelector('#view').textContent.includes('Promo −20 %');
+  const morning = +S.F.lines[0].unit === full * 0.8;
+  const t = document.querySelector('#view input[type="time"]'); t.value = '15:00'; t.onchange();
+  const day = +S.F.lines[0].unit === full && !document.querySelector('#view').textContent.includes('Promo −20 %');
+  const t2 = document.querySelector('#view input[type="time"]'); t2.value = '21:30'; t2.onchange();
+  const night = +S.F.lines[0].unit === full * 0.8;
+  fUnit(0, '300'); const t3 = document.querySelector('#view input[type="time"]'); t3.value = '15:00'; t3.onchange();
+  const special = +S.F.lines[0].unit === 300 && S.F.lines[0].custom;
+  go('today'); CFG.promoPct = 0;
+  return (promoTxt && morning && day && night && special) || { promoTxt, morning, day, night, special, unit: S.F?.lines?.[0]?.unit };
+});
+
 for (const r of res) console.log(r.join(' · '));
 console.log('erreurs JS :', errs.length ? errs : 'aucune');
 console.log(res.filter((r) => r[0] !== 'OK ').length ? 'ÉCHECS' : 'TOUT OK');

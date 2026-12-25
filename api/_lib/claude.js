@@ -102,9 +102,11 @@ function catalogText(cat) {
     groups.get(g).push(`- ${k}: ${a.name}${who}${a.tier ? ' (' + a.tier + ')' : ''} — ${price(a)}`);
   }
   const acts = [...groups].sort(([x], [y]) => x.localeCompare(y)).map(([g, l]) => `${g}:\n${l.join('\n')}`).join('\n');
+  const pp = +cat.CFG?.promoPct || 0;
+  const promo = pp > 0 && pp <= 90 ? `\nPROMOTION (official, computed by the app): ${pp}% off the vehicle price (buggies, quads, dirt bikes; not safaris, not options) for every ride that STARTS between 06:00 and 10:00, or between 20:00 and 02:59. Whenever the start time asked for is inside these hours, give the promotional price (catalog price minus ${pp}%) and say it is the morning or night promotion. Outside these hours: catalog price; you may mention that mornings and nights are ${pp}% cheaper. In "booking", leave unit_price at 0: the app applies the promotion itself.` : '';
   const saf = Object.entries(cat.SAFARI).map(([k, [n, p]]) => `- ${k}: ${n} — ${p} AED`).join('\n');
   const opt = Object.entries(cat.OPTIONS).map(([k, [n, p]]) => `- ${k}: ${n} — ${p} AED`).join('\n');
-  return `Vehicles (code: name — price per vehicle; a duration that is not listed has no price):\n${acts}\nDESERT SAFARI (code: name — price per person, unless private car):\n${saf}\nOPTIONS (code: name — price):\n${opt}\nAll buggies include refreshment, protection, music and sandboard. Quads/bikes include refreshment and protection. Minimum driver age 16. Base: Wild Adventures, Al Badayer (Dubai).`;
+  return `Vehicles (code: name — price per vehicle; a duration that is not listed has no price):\n${acts}\nDESERT SAFARI (code: name — price per person, unless private car):\n${saf}\nOPTIONS (code: name — price):\n${opt}\nAll buggies include refreshment, protection, music and sandboard. Quads/bikes include refreshment and protection. Minimum driver age 16. Base: Wild Adventures, Al Badayer (Dubai).${promo}`;
 }
 
 /* ---------- Conversation WhatsApp ---------- */

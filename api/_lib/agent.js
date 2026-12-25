@@ -2,7 +2,7 @@ import { brand, bt } from './brand.js';
 // Cœur de l'automatisation WhatsApp.
 // deps = { db, wa, claude, cal, now() } : injectés pour pouvoir tout tester sans réseau.
 import crypto from 'node:crypto';
-import { withDefaults, calc, svcLabel, agentMsg, aed, digits, dubaiDate, dubaiTime, fmtLong, priceOf, aiActive } from './catalog.js';
+import { withDefaults, calc, svcLabel, agentMsg, aed, digits, dubaiDate, dubaiTime, fmtLong, priceOf, aiActive, rateOf, promoPct } from './catalog.js';
 import { tx, LANGS } from './texts.js';
 import { TEMPLATE_NAMES } from './templates.js';
 import { notifyAll } from './push.js';
@@ -105,11 +105,28 @@ export async function think(ctx, d, opt = {}) {
   // Client direct : un prix par véhicule différent du catalogue n'est gardé que s'il vient d'une promotion officielle ou de l'équipe.
   const tidy = (res) => { if (ctx.role !== 'agent') for (const it of res.booking?.items || []) if (it.unit_price && !promo.has(it.unit_price)) delete it.unit_price; return res; };
   const check = (res) => checkAmounts(res.reply, { cat: ctx.cat, texts, trusted, pseudo: res.booking || ctx.draftFull ? applyBooking(structuredClone(ctx.draftFull || blankDraft()), res.booking || {}, ctx.cat) : null });
+  // Promotion oubliée : le départ est dans un créneau à prix réduit, mais la réponse annonce le plein tarif.
+  const promoMiss = (res) => {
+    const bk = res.booking;
+    if (ctx.role === 'agent' || !bk?.time || !promoPct(ctx.cat, bk.time)) return null;
+    const ps = applyBooking(structuredClone(ctx.draftFull || blankDraft()), bk, ctx.cat);
+    let full = 0, due = 0;
+    for (const [k, q] of Object.entries(ps.items || {})) { const f = priceOf(ctx.cat, k, ps.dur); if (f == null) return null; full += f * q; due += (ps.unit?.[k] ?? f) * q; }
+    const said = amounts(res.reply).flat();
+    return full > 0 && due < full && said.includes(full) && !said.includes(due) ? { full, due, pct: promoPct(ctx.cat, bk.time) } : null;
+  };
   let res = tidy(await d.claude.decide(ctx, opt));
   let g = check(res);
   let passes = 1;
-  if (!g.ok) { // montant inconnu du catalogue : second passage plus appliqué, puis blocage si le doute persiste
+  const pm = g.ok ? promoMiss(res) : null;
+  if (pm) {
     passes = 2;
+    const fix = `The start time is inside the promotion window, so the ${pm.pct}% promotion applies: the total is ${pm.due} AED instead of ${pm.full} AED. Rewrite your reply with the promotional price and say it is the morning/night promotion.`;
+    res = tidy(await d.claude.decide(ctx, { ...opt, note: [opt.note, fix].filter(Boolean).join(' ') }));
+    g = check(res);
+  }
+  if (!g.ok) { // montant inconnu du catalogue : second passage plus appliqué, puis blocage si le doute persiste
+    passes += 1;
     const fix = `Your previous draft mentioned ${g.bad.map((n) => n + ' AED').join(', ')}, which is neither a catalog price nor a correct total. Recompute from the catalog (unit price × quantity), or leave the amount out and say the team will confirm the price.`;
     res = tidy(await d.claude.decide(ctx, { ...opt, effort: 'medium', think: 'adaptive', note: [opt.note, fix].filter(Boolean).join(' ') }));
     g = check(res);
@@ -331,6 +348,14 @@ export function applyBooking(b, x, cat) {
   if (Array.isArray(x.options)) b.options = [...new Set(x.options.filter((k) => cat.OPTIONS[k]))];
   if (Array.isArray(x.demands) && x.demands.length) b.demands = x.demands.map((t) => ({ tag: t, detail: '' }));
   if (x.notes) b.notes = x.notes;
+  // Promotion du matin et de la nuit : l'appli la calcule selon l'heure de départ. Un prix spécial (agent, équipe) n'est pas touché.
+  const pp = +cat.CFG?.promoPct || 0;
+  if (pp > 0) for (const k of Object.keys(b.items || {})) {
+    const full = priceOf(cat, k, b.dur);
+    if (full == null) continue;
+    const u = b.unit?.[k];
+    if (u == null || u === full || u === Math.round(full * (100 - pp)) / 100) (b.unit = b.unit || {})[k] = rateOf(cat, k, b.dur, b.time);
+  }
   return b;
 }
 

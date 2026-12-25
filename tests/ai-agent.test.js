@@ -634,3 +634,28 @@ test('catalogue : toutes les durées vendues partent à l\'agent (45 min, 1 h 30
   const r = await think(ctx0({ cat: cat2, history: [{ r: 'user', t: '2 KTM 1h30 tomorrow 4pm' }], text: '2 KTM 1h30 tomorrow 4pm' }), a.d);
   assert.equal(r.guard.ok, true);
 });
+
+test('promo matin et nuit calculée par l\'appli : −20 % si le départ est entre 6 h et 10 h ou entre 20 h et 3 h, plein tarif sinon', async () => {
+  const { inPromo, rateOf } = await import('../api/_lib/catalog.js');
+  const { applyBooking } = await import('../api/_lib/agent.js');
+  assert.deepEqual(['05:59', '06:00', '10:00', '10:01', '19:59', '20:00', '23:59', '00:30', '02:59', '03:00', ''].map(inPromo), [false, true, true, false, false, true, true, true, true, false, false]);
+  const c = withDefaults({ CFG: { promoPct: 20 } });
+  assert.equal(rateOf(c, 'KTM', 60, '08:00'), 440);
+  assert.equal(rateOf(c, 'KTM', 60, '15:00'), 550);
+  assert.equal(rateOf(cat, 'KTM', 60, '08:00'), 550); // promotion non réglée : jamais
+  const blank = () => ({ items: {}, unit: {}, safari: {}, sunit: {}, options: [], oprice: {}, gear: {}, demands: [], pays: [], dur: 60 });
+  const b = applyBooking(blank(), { time: '21:00', duration_min: 120, items: [{ code: 'RAP', qty: 2 }] }, c);
+  assert.equal(b.unit.RAP, 640); // 800 − 20 %
+  applyBooking(b, { time: '15:00' }, c); assert.equal(b.unit.RAP, 800); // l'heure change : le prix suit
+  applyBooking(b, { time: '07:00' }, c); assert.equal(b.unit.RAP, 640);
+  assert.equal(applyBooking(blank(), { time: '21:00', items: [{ code: 'KTM', qty: 1, unit_price: 300 }] }, c).unit.KTM, 300); // prix spécial : pas touché
+  // la réponse annonce le plein tarif alors que le départ est à 21 h : second passage avec le bon total
+  const a = deps([dec({ intent: 'new_booking', reply: '2 Raptor for 2 hours at 21:00: 1,600 AED total.', booking: { time: '21:00', duration_min: 120, items: [{ code: 'RAP', qty: 2 }] } }),
+    (ctx, opt) => { assert.match(opt.note, /1280 AED instead of 1600 AED/); return dec({ intent: 'new_booking', reply: 'With the night promotion: 2 × 640 AED = 1,280 AED.', booking: { time: '21:00', duration_min: 120, items: [{ code: 'RAP', qty: 2 }] } }); }]);
+  const r = await think(ctx0({ cat: c, history: [{ r: 'user', t: '2 Raptor 2 hours at 9pm' }], text: '2 Raptor 2 hours at 9pm' }), a.d);
+  assert.deepEqual(r.guard, { ok: true, bad: [], passes: 2 });
+  assert.match(r.reply, /1,280 AED/);
+  const { reqs, fetchImpl } = fakeApi([apiText({ intent: 'question', language: 'en', reply: 'Hi', needs_human: false, missing: [], booking: null })]);
+  await makeClaude({ apiKey: 'k', fetchImpl }).decide(ctx0({ cat: c }));
+  assert.match(JSON.stringify(reqs[0].system), /20% off the vehicle price/);
+});

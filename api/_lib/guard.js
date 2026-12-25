@@ -66,7 +66,9 @@ const r2 = (n) => Math.round(n * 100) / 100;
 // Prix unitaires après promotion officielle (prix du catalogue − x %) : seuls prix « spéciaux » acceptés dans un brouillon de client direct.
 export function promoUnits(cat, trusted = []) {
   const out = new Set();
-  for (const pct of trustedPercents(trusted)) for (const p of catalogPrices(cat)) out.add(r2(p * (100 - pct) / 100));
+  const pcts = trustedPercents(trusted);
+  if (+cat?.CFG?.promoPct > 0 && +cat.CFG.promoPct <= 90) pcts.push(+cat.CFG.promoPct); // promotion réglée dans l'appli
+  for (const pct of pcts) for (const p of catalogPrices(cat)) out.add(r2(p * (100 - pct) / 100));
   return out;
 }
 

@@ -50,6 +50,12 @@ export const dubaiTime = (t = Date.now()) => new Date(t + TZ).toISOString().slic
 
 const fleetItems = (b) => Object.entries(b.items || {}).filter(([, q]) => q > 0);
 export const priceOf = (cat, m, d) => { const v = cat.ACT[m]?.p?.[d]; return v === '' || v == null ? null : +v; };
+// Promotion du matin et de la nuit (Réglages : CFG.promoPct, 0 = aucune) : départ entre 06:00 et 10:00, ou entre 20:00 et 02:59.
+// Calculée par l'appli selon l'heure de départ, sur le prix des véhicules seulement.
+export const PROMO_WIN = [[360, 600], [1200, 1439], [0, 179]];
+export const inPromo = (time) => { const m = /^(\d{1,2}):(\d{2})/.exec(time || ''); if (!m) return false; const t = +m[1] * 60 + +m[2]; return PROMO_WIN.some(([a, b]) => t >= a && t <= b); };
+export const promoPct = (cat, time) => { const p = +cat?.CFG?.promoPct || 0; return p > 0 && p <= 90 && inPromo(time) ? p : 0; };
+export const rateOf = (cat, m, d, time) => { const p = priceOf(cat, m, d); const pct = promoPct(cat, time); return p == null ? null : pct ? Math.round(p * (100 - pct)) / 100 : p; };
 /** « 30 min », « 1 h », « 1 h 30 » */
 export const durLbl = (m) => { m = Math.round(+m || 0); const h = Math.floor(m / 60), mi = m % 60; return h ? h + ' h' + (mi ? ' ' + String(mi).padStart(2, '0') : '') : mi + ' min'; };
 const unitOf = (cat, b, m) => b.unit?.[m] ?? priceOf(cat, m, b.dur) ?? 0;
