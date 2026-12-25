@@ -106,7 +106,14 @@ Les messages envoyés par l'API sont facturés par Meta selon sa grille en vigue
 ### 6. L'agent IA
 
 1. Sur [console.anthropic.com](https://console.anthropic.com) : crée une clé API → **ANTHROPIC_API_KEY**.
-2. Optionnel : **ANTHROPIC_MODEL** pour choisir un autre modèle Claude que celui par défaut.
+2. Rien d'autre à régler. Par défaut, la conversation WhatsApp utilise **Claude Haiku 5.5** (le modèle le plus rapide, en effort bas), ainsi que la lecture des e-mails et de l'agenda.
+3. Optionnel : **ANTHROPIC_CHAT_MODEL** (conversation WhatsApp) et **ANTHROPIC_MODEL** (lecture des e-mails et de l'agenda) pour choisir un autre modèle.
+
+À savoir : les modèles Claude 5.5 et suivants refusent l'appel d'outil forcé. L'appli demande donc une réponse JSON conforme à un schéma (`output_config.format`). Avec l'ancien appel, toutes les réponses de l'IA échouaient sans rien envoyer au client.
+
+**Contrôle des prix.** Avant l'envoi, chaque montant en AED écrit par l'agent est vérifié : prix du catalogue × quantité, total calculé par l'appli, ou montant déjà cité dans la conversation ou dans « Ce que l'agent doit savoir ». Sinon l'agent refait sa réponse ; si le doute reste, rien n'est envoyé et la conversation passe en « À traiter ».
+
+**Diagnostic.** `/api/diag` (Direction, Manager) fait un vrai appel d'essai à l'IA et garde la dernière erreur.
 
 ### 6 bis. Réservations du site wildadventures.ae
 
@@ -126,7 +133,10 @@ Réglages > **Agent IA WhatsApp** :
 - **Lien avis Google** : dans ton profil Google Business, *Demander des avis* > copie le lien.
 - **WhatsApp du responsable** : reçoit l'alerte quand un client n'est pas content.
 - **Suivi aussi pour les clients des agents** : coché par défaut.
-- **L'agent IA répond aux messages** : décoche pour tout gérer à la main.
+- **L'agent IA répond aux messages** : c'est l'interrupteur du vrai numéro. À cocher après un essai (une confirmation s'affiche) ; décoche pour tout gérer à la main.
+- **Tester l'agent IA** (aussi dans l'onglet WhatsApp) : tu écris comme un client, dans n'importe quelle langue. Tu vois la réponse, la langue détectée, la vitesse et le booking qu'il préparerait. Rien n'est envoyé sur WhatsApp.
+- **Ce que l'agent doit savoir** : horaires, point de rendez-vous, ce qui est inclus, acompte, annulation… L'agent ne répond qu'avec le catalogue et ce texte.
+- **Pause après une réponse de l'équipe** : quand quelqu'un répond depuis le téléphone, l'agent se tait dans cette conversation (6 h par défaut).
 
 La carte affiche « Connecté » pour WhatsApp, Google Agenda et l'agent IA quand les variables sont en place.
 

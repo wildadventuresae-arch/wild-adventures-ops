@@ -37,6 +37,10 @@ export function withDefaults(cfg) {
   };
 }
 
+// L'agent IA répond sur le vrai numéro seulement après une activation faite dans Réglages (aiV = 2).
+// Avant la réparation de décembre 2026, la case « aiOn » était cochée alors qu'aucune réponse ne partait :
+// elle ne vaut donc pas activation tant que la Direction ne l'a pas confirmée après un essai.
+export const aiActive = (cfg) => !!(cfg && cfg.aiOn && +cfg.aiV >= 2);
 export const r2 = (n) => Math.round((+n || 0) * 100) / 100;
 export const aed = (n) => r2(n).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' AED';
 export const digits = (p) => String(p || '').replace(/\D/g, '').replace(/^00/, '');

@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { memDb } from '../api/_lib/db.js';
 import { makeClaude, normDecision, cleanReply } from '../api/_lib/claude.js';
-import { handleIncoming, think, simulate, markHumanFromEcho, markAiError, AI_LIVE } from '../api/_lib/agent.js';
-import { withDefaults } from '../api/_lib/catalog.js';
+import { handleIncoming, think, simulate, markHumanFromEcho, markAiError } from '../api/_lib/agent.js';
+import { withDefaults, aiActive } from '../api/_lib/catalog.js';
 import { amounts, checkAmounts } from '../api/_lib/guard.js';
 
 const NOW = Date.parse('2026-12-26T10:00:00Z'); // 14:00 à Dubaï
@@ -16,9 +16,9 @@ const dec = (o = {}) => ({ intent: 'question', language: 'en', reply: 'Hello!', 
 function deps(answers = [], seed = {}) {
   const sent = [];
   const calls = [];
-  const db = memDb({ doc: { config: { CFG: { aiOn: true, ownerWa: '+971 50 999 0000' } } }, ...seed });
+  const db = memDb({ doc: { config: { CFG: { aiOn: true, aiV: 2, ownerWa: '+971 50 999 0000' } } }, ...seed });
   const d = {
-    db, now: () => NOW, aiLive: true,
+    db, now: () => NOW,
     wa: { sendText: async (to, text) => { sent.push({ to, text }); return 'wamid.out' + sent.length; } },
     claude: { decide: async (ctx, opt = {}) => { calls.push({ ctx, opt }); const a = answers.shift(); assert.ok(a, 'réponse IA attendue'); if (typeof a === 'function') return a(ctx, opt); return structuredClone(a); } },
   };
@@ -105,6 +105,13 @@ test('API Claude : nouvel essai sur surcharge, et sans « réflexion coupée » 
   await makeClaude({ apiKey: 'k', fetchImpl: b.fetchImpl }).decide(ctx0(), { think: 'off' });
   assert.deepEqual(b.reqs[0].thinking, { type: 'disabled' });
   assert.equal(b.reqs[1].thinking, undefined);
+  const e = fakeApi([{ status: 400, body: { error: { message: 'output_config.effort: not supported' } } }, apiText(dec({ booking: null }))]);
+  await makeClaude({ apiKey: 'k', fetchImpl: e.fetchImpl }).decide(ctx0());
+  assert.equal(e.reqs[1].output_config.effort, undefined);
+  assert.equal(e.reqs[1].output_config.format.type, 'json_schema');
+  const nf = fakeApi([{ status: 404, body: { error: { message: 'model: claude-haiku-5-5' } } }, apiText(dec({ booking: null }))]);
+  await makeClaude({ apiKey: 'k', fetchImpl: nf.fetchImpl }).decide(ctx0());
+  assert.equal(nf.reqs[1].model, 'claude-sonnet-5-5');
   const c = fakeApi([{ status: 400, body: { error: { message: 'tool_choice: type "tool" and "any" are not supported for this model.' } } }]);
   await assert.rejects(makeClaude({ apiKey: 'k', fetchImpl: c.fetchImpl }).decide(ctx0()), /Claude: tool_choice/);
   const cut = fakeApi([{ body: { stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"language":"en","reply":"Hel' }] } }]);
@@ -194,7 +201,7 @@ test('messages rapprochés : seul le dernier reçoit une réponse, avec les pré
 });
 
 test('l\'équipe répond depuis le téléphone pendant que l\'IA réfléchit : l\'IA n\'envoie rien ; pause réglable ; message marqué « équipe »', async () => {
-  const a = deps([], { doc: { config: { CFG: { aiOn: true, aiPauseH: 2 } } } });
+  const a = deps([], { doc: { config: { CFG: { aiOn: true, aiV: 2, aiPauseH: 2 } } } });
   const from = '971504445566';
   a.d.claude.decide = async () => { await markHumanFromEcho({ to: from, text: 'Hello, Mourad here' }, a.d); return dec({ reply: 'Bot reply' }); };
   const r = await handleIncoming(msg(from, 'Hi'), a.d);
@@ -222,7 +229,7 @@ test('note vocale : demande de texte une seule fois ; photo : rien n\'est envoy�
 });
 
 test('sortie de 30 minutes : durée et prix catalogue repris dans le brouillon', async () => {
-  const cfg = { ACT: { ...cat.ACT, V8: { name: 'V8', short: 'V8', p: { 30: 1500, 60: 2000, 120: 3500 }, seats: 4, fleet: 'buggy', tier: 'Automatic' } }, CFG: { aiOn: true } };
+  const cfg = { ACT: { ...cat.ACT, V8: { name: 'V8', short: 'V8', p: { 30: 1500, 60: 2000, 120: 3500 }, seats: 4, fleet: 'buggy', tier: 'Automatic' } }, CFG: { aiOn: true, aiV: 2 } };
   const a = deps([dec({ intent: 'new_booking', reply: 'Noted: V8 30 min, 1,500 AED. The team will confirm shortly.', booking: { client_name: 'Sam', date: '2026-12-27', time: '10:00', duration_min: 30, items: [{ code: 'V8', qty: 1 }] } })], { doc: { config: cfg } });
   const r = await handleIncoming(msg('971506667788', 'V8 30 min tomorrow 10am, Sam'), a.d);
   assert.equal(r.action, 'draft_created');
@@ -243,12 +250,19 @@ test('panne de l\'IA : la conversation passe en « À traiter » et l\'erreur es
   assert.equal((await a.db.list('wa_msg')).length, 1); // le message du client est bien enregistré
 });
 
-test('mise en service : tant que l\'agent n\'est pas activé sur le vrai numéro, les messages sont seulement enregistrés', async () => {
-  const a = deps([dec()]);
-  a.d.aiLive = false;
-  const r = await handleIncoming(msg('971508889900', 'Hi'), a.d);
-  assert.equal(r.action, AI_LIVE ? 'question' : 'logged');
-  assert.equal(a.sent.length, AI_LIVE ? 1 : 0);
+test('mise en service : la case cochée avant la réparation ne vaut pas activation ; il faut l\'activer dans Réglages après un essai', async () => {
+  assert.equal(aiActive({ aiOn: true }), false);
+  assert.equal(aiActive({ aiOn: true, aiV: 2 }), true);
+  assert.equal(aiActive({ aiOn: false, aiV: 2 }), false);
+  const a = deps([], { doc: { config: { CFG: { aiOn: true } } } }); // configuration actuelle de l'appli en ligne
+  a.d.claude.decide = async () => { throw new Error('ne doit pas être appelée'); };
+  assert.equal((await handleIncoming(msg('971508889900', 'Hi'), a.d)).action, 'logged');
+  assert.equal((await handleIncoming(msg('971508889900', '', { type: 'audio' }), a.d)).action, 'logged');
+  assert.equal(a.sent.length, 0);
+  assert.equal((await a.db.list('wa_msg')).length, 2); // les messages restent visibles dans l'appli
+  const sim = await simulate({ text: 'Hi' }, { ...a.d, claude: { decide: async () => dec() } });
+  assert.equal(sim.live, false);
+  assert.equal(sim.reply, 'Hello!'); // le simulateur, lui, répond
 });
 
 /* ---------- Simulateur ---------- */

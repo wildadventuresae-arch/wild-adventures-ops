@@ -2,7 +2,7 @@ import { brand, bt } from './brand.js';
 // Cœur de l'automatisation WhatsApp.
 // deps = { db, wa, claude, cal, now() } : injectés pour pouvoir tout tester sans réseau.
 import crypto from 'node:crypto';
-import { withDefaults, calc, svcLabel, agentMsg, aed, digits, dubaiDate, dubaiTime, fmtLong, priceOf } from './catalog.js';
+import { withDefaults, calc, svcLabel, agentMsg, aed, digits, dubaiDate, dubaiTime, fmtLong, priceOf, aiActive } from './catalog.js';
 import { tx, LANGS } from './texts.js';
 import { TEMPLATE_NAMES } from './templates.js';
 import { notifyAll } from './push.js';
@@ -14,8 +14,6 @@ export const ping = (d, msg) => notifyAll(d.db, msg).catch((e) => console.error(
 const iso = (d) => new Date(d.now()).toISOString();
 const uid = () => crypto.randomUUID();
 const HISTORY = 16;
-// Mise en service de l'agent IA sur le vrai numéro. À false : les messages sont enregistrés, seul le simulateur répond.
-export const AI_LIVE = false;
 const PAUSE_H = 6; // silence de l'agent IA après une réponse de l'équipe depuis le téléphone (réglable : CFG.aiPauseH)
 
 export async function loadCat(db) { return withDefaults(await db.get('doc', 'config')); }
@@ -138,7 +136,7 @@ export async function handleIncoming(m, d) {
 
     const humanActive = conv.human || (conv.humanUntil && conv.humanUntil > iso(d));
     const owner = digits(cat.CFG.ownerWa) && digits(cat.CFG.ownerWa) === id; // le responsable qui écrit à son propre numéro
-    if (!cat.CFG.aiOn || !d.claude || humanActive || owner) { await db.put('wa_conv', conv.id, conv); return done({ action: 'logged' }); }
+    if (!aiActive(cat.CFG) || !d.claude || humanActive || owner) { await db.put('wa_conv', conv.id, conv); return done({ action: 'logged' }); }
 
     if (!m.text) {
       // Note vocale : l'agent demande un message écrit, une fois par demi-journée. Photo, document, position… : rien n'est envoyé.
@@ -153,8 +151,6 @@ export async function handleIncoming(m, d) {
       await db.put('wa_conv', conv.id, conv);
       return done(r);
     }
-
-    if (!AI_LIVE && !d.aiLive) { await db.put('wa_conv', conv.id, conv); return done({ action: 'logged' }); }
 
     // La conversation est enregistrée tout de suite : un message qui suivrait de près la retrouve à jour.
     bg(db.put('wa_conv', conv.id, structuredClone(conv)));
@@ -313,7 +309,7 @@ export async function simulate({ history = [], text = '', draft = null, as = 'cl
     draft: next,
     summary: next ? { label: svcLabel(cat, next), dur: next.dur, date: next.date || '', time: next.time || '', client: next.client || '', total: c.total, options: (next.options || []).map((k) => cat.OPTIONS[k]?.[0] || k) } : null,
     ms: { total: Date.now() - t0, ai: res.meta?.ms ?? null, db: tDb }, model: res.meta?.model || '', tokens: { in: res.meta?.tokensIn ?? null, out: res.meta?.tokensOut ?? null },
-    region: process.env.VERCEL_REGION || '', live: AI_LIVE && !!cat.CFG.aiOn,
+    region: process.env.VERCEL_REGION || '', live: aiActive(cat.CFG),
   };
 }
 

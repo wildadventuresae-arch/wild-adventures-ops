@@ -85,6 +85,36 @@ await T('Réglages : informations pour l\'agent et durée de la pause enregistr�
   return ok;
 });
 
+await T('activation : bandeau tant que l\'agent n\'est pas activé, confirmation, puis « Agent IA actif » ; pause depuis Réglages', () => {
+  setRole('owner');
+  const demoActive = aiLive(); // en démo, l'agent est montré actif
+  CFG.aiOn = true; CFG.aiV = 0; STORE.demo = false; STORE.features = { ...STORE.features, ai: true, whatsapp: true };
+  go('whatsapp');
+  const v1 = document.querySelector('#view').textContent;
+  const banner = /ne répond pas encore sur le vrai numéro/.test(v1) && /Agent IA en pause/.test(v1) && !aiLive();
+  aiActivate();
+  const m = document.querySelector('#modal');
+  const explained = /jour et nuit/.test(m.textContent) && /Prendre la main/.test(m.textContent) && /ne promet jamais de remise/.test(m.textContent);
+  [...m.querySelectorAll('button')].find((b) => b.textContent === 'Activer maintenant').click();
+  const v2 = document.querySelector('#view').textContent;
+  const active = aiLive() && CFG.aiV === 2 && /Agent IA actif/.test(v2) && !/ne répond pas encore/.test(v2) && exportConfig().CFG.aiV === 2;
+  go('settings');
+  const box = [...document.querySelectorAll('#view .cbox')].find((l) => /L'agent IA répond aux messages/.test(l.textContent)).querySelector('input');
+  const checked = box.checked;
+  box.checked = false; box.onchange();
+  const paused = !aiLive() && CFG.aiOn === false && CFG.aiV === 2;
+  // recocher ouvre la confirmation, sans activer tout seul
+  const box2 = [...document.querySelectorAll('#view .cbox')].find((l) => /L'agent IA répond aux messages/.test(l.textContent)).querySelector('input');
+  box2.checked = true; box2.onchange();
+  const asks = !aiLive() && /Activer l'agent IA sur le vrai numéro/.test(document.querySelector('#modal').textContent);
+  closeModal();
+  CFG.aiOn = true; CFG.aiV = 0;
+  STORE.demo = true; setRole('manager'); STORE.demo = false; go('whatsapp');
+  const mgr = /Tester/.test(document.querySelector('#view .al')?.textContent || '') && !/Activer/.test(document.querySelector('#view .al')?.textContent || '');
+  STORE.demo = true; setRole('owner'); CFG.aiOn = true; CFG.aiV = 2;
+  return (demoActive && banner && explained && active && checked && paused && asks && mgr) || { demoActive, banner, explained, active, checked, paused, asks, mgr };
+});
+
 for (const r of res) console.log(r.join(' · '));
 console.log('erreurs JS :', errs.length ? errs : 'aucune');
 console.log(res.filter((r) => r[0] !== 'OK ').length ? 'ÉCHECS' : 'TOUT OK');

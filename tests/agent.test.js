@@ -13,11 +13,11 @@ const AGENT = { id: 'a2', name: 'Karim Tours', pct: 20, phone: '+971 55 000 0000
 function deps(seed = {}, claudeAnswers = []) {
   const sent = [];
   const answers = [...claudeAnswers];
-  const db = memDb({ agent: { a2: AGENT }, client: { c1: { _id: 'c1', name: 'Khalid Al Mansoori', phone: '+971 50 222 1188', member: true } }, doc: { config: { CFG: { member: 20, aiOn: true, reviewUrl: 'https://g.page/r/WILD/review', ownerWa: '+971563331185', feedbackAgents: true } } }, ...seed });
+  const db = memDb({ agent: { a2: AGENT }, client: { c1: { _id: 'c1', name: 'Khalid Al Mansoori', phone: '+971 50 222 1188', member: true } }, doc: { config: { CFG: { member: 20, aiOn: true, aiV: 2, reviewUrl: 'https://g.page/r/WILD/review', ownerWa: '+971563331185', feedbackAgents: true } } }, ...seed });
   return {
     sent,
     d: {
-      db, now: () => NOW, aiLive: true,
+      db, now: () => NOW,
       wa: {
         sendText: async (to, text) => { sent.push({ to, text, via: 'text' }); return 'wamid.out' + sent.length; },
         send: async (to, text, { lastInAt, template } = {}) => {
