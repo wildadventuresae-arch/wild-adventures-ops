@@ -400,6 +400,10 @@ button.kpi2:hover,.kpi2.on{border-color:var(--accent)}
 .bub.out{align-self:flex-end;background:var(--olive-soft)}
 .bub.out.ai{background:var(--accent-soft)}
 .bub small{display:block;font-size:11px;color:var(--muted);margin-top:3px}
+.walang{margin-left:6px;font-size:15px;line-height:1;vertical-align:middle}
+.aipick{max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:12px;margin-top:8px;padding:4px 8px;display:flex;flex-direction:column;gap:2px;background:var(--surface2)}
+.aipick .cbox{border:0;padding:6px 4px;border-bottom:1px solid var(--line);border-radius:0}
+.aipick .cbox:last-child{border-bottom:0}
 .wareply{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .wamsg .copy{max-height:160px}
 @media (max-width:900px){.wabox{grid-template-columns:1fr}.wabox.sel .walist{display:none}.wabox:not(.sel) .wathread{display:none}.wab{display:inline-flex}}

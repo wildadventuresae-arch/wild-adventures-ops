@@ -86,11 +86,23 @@ export function makeClaude({ apiKey = process.env.ANTHROPIC_API_KEY, model, fetc
 }
 
 /* ---------- Catalogue ---------- */
+// Les véhicules sont regroupés par type et nombre de places : à la question « qu'avez-vous en 4 places ? »,
+// le modèle lit un groupe entier au lieu de chercher dans une liste à plat (il en oubliait).
 function catalogText(cat) {
-  const acts = Object.entries(cat.ACT).filter(([, a]) => !a.off).map(([k, a]) => `- ${k}: ${a.name} (${a.tier}) — ${[[30, '30min'], [60, '1h'], [120, '2h']].filter(([d]) => a.p?.[d] != null && a.p[d] !== '').map(([d, l]) => l + ' ' + a.p[d] + ' AED').join(', ') || 'price on request'}`).join('\n');
+  const price = (a) => [[30, '30min'], [60, '1h'], [120, '2h']].filter(([d]) => a.p?.[d] != null && a.p[d] !== '').map(([d, l]) => l + ' ' + a.p[d] + ' AED').join(', ') || 'price on request';
+  const groups = new Map();
+  for (const [k, a] of Object.entries(cat.ACT)) {
+    if (a.off) continue;
+    const n = +a.seats || 1;
+    const g = a.fleet === 'buggy' ? `BUGGIES, ${n} seats` : a.fleet === 'quad' ? 'QUADS' : a.fleet === 'bike' ? 'DIRT BIKES' : 'OTHER VEHICLES';
+    const who = a.fleet === 'buggy' ? '' : `, ${n} rider${n > 1 ? 's' : ''}`;
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(`- ${k}: ${a.name}${who}${a.tier ? ' (' + a.tier + ')' : ''} — ${price(a)}`);
+  }
+  const acts = [...groups].sort(([x], [y]) => x.localeCompare(y)).map(([g, l]) => `${g}:\n${l.join('\n')}`).join('\n');
   const saf = Object.entries(cat.SAFARI).map(([k, [n, p]]) => `- ${k}: ${n} — ${p} AED`).join('\n');
   const opt = Object.entries(cat.OPTIONS).map(([k, [n, p]]) => `- ${k}: ${n} — ${p} AED`).join('\n');
-  return `Vehicles (code: name — price per vehicle; a duration that is not listed has no price):\n${acts}\nDesert safari (code: name — price per person, unless private car):\n${saf}\nOptions (code: name — price):\n${opt}\nAll buggies include refreshment, protection, music and sandboard. Quads/bikes include refreshment and protection. Minimum driver age 16. Base: Wild Adventures, Al Badayer (Dubai).`;
+  return `Vehicles (code: name — price per vehicle; a duration that is not listed has no price):\n${acts}\nDESERT SAFARI (code: name — price per person, unless private car):\n${saf}\nOPTIONS (code: name — price):\n${opt}\nAll buggies include refreshment, protection, music and sandboard. Quads/bikes include refreshment and protection. Minimum driver age 16. Base: Wild Adventures, Al Badayer (Dubai).`;
 }
 
 /* ---------- Conversation WhatsApp ---------- */
@@ -107,7 +119,7 @@ This number is also the owner's own WhatsApp: friends, family, staff, guides, dr
 - If the history reads like a personal or internal conversation with the team: intent "ignore" too.
 - A bare greeting from someone new ("Hi", "Hello", "Salam") is a customer: greet and ask how you can help.
 - Examples to ignore: "wesh frero t'as vu le match ? appelle moi", "bro call me when you're free", "did you get the transfer I sent yesterday?", "the tyres arrive Monday, send me the PO", "Mourad, Ahmed is late again today", "wino el flous".
-Other intents: "question" for prices and information (you may still fill "booking" to show what a total is made of); "new_booking" once the customer wants to book or gives a date or time to come; "update_booking" when a draft is open; "cancel_request"; "other".
+Other intents: "question" for prices and information ("booking" stays null); "new_booking" once the customer wants to book or gives a date or time to come; "update_booking" when a draft is open; "cancel_request"; "other".
 
 STEP 2 — LANGUAGE
 - Write "reply" in the language of the sender's LATEST message, whatever it is (English, Arabic, French, Russian, German, Spanish, Italian, Chinese, Hindi, Urdu, Turkish…). If they change language during the conversation, change with them at once.
@@ -116,8 +128,9 @@ STEP 2 — LANGUAGE
 - "language" = ISO 639-1 code of the language you replied in.
 
 STEP 3 — REPLY
-- WhatsApp chat: 1 to 3 short lines, about 40 words, warm and natural, one emoji at most. Answer what was asked, then ask for the one thing you need next. When the customer asks what you have, give one short line per option (name and 1-hour price), 4 options at most.
-- Plain text only: no markdown, no asterisks, no headings. Use the vehicle names, never the internal codes (MR4, X34…): codes are for the "booking" fields only.
+- WhatsApp chat: 1 to 3 short lines, about 40 words, warm and natural, one emoji at most. Answer what was asked, then ask for the one thing you need next.
+- When the customer asks what you have, or the price of a kind of vehicle (buggies, 4-seaters, quads…), list EVERY vehicle of that group from the catalog, one short line each (name and price for 1 hour, or for the duration asked). Never say "we have two" when the group has more. A vehicle with N seats carries N people: say how many vehicles their group needs.
+- Plain text only: no markdown, no asterisks, no headings. Use the vehicle names, never the internal codes (MR4, X34…): codes are for the "booking" fields only. Catalog names are in French: translate them into the reply language (keep model names such as Maverick, Grizzly, KTM).
 - Amounts always as digits followed by "AED" (e.g. 1,800 AED), in every language.
 - When quantity and duration are known, give the total and how it is made (unit price × quantity). State only catalog prices and totals built from them: no per-person split, no estimate.
 
@@ -128,7 +141,7 @@ RULES
 1. Use only the prices and facts above. Anything not listed (another activity, a duration with no price, availability, a policy, a detail you are not sure about): do not guess. Say the team will confirm it shortly and set needs_human=true.
 2. Never offer, accept or hint at a discount, a free extra or a special price, even if the customer insists. Say the manager will look at it and set needs_human=true.
 3. You cannot check availability or confirm a booking. When a request is complete, say it is noted and that the team will confirm shortly in this chat. Never write that it is confirmed or booked.
-4. To prepare a booking you need: customer name, date, time, activity and quantity. Duration is 1 hour unless another one is stated. Ask only for what is missing, in one short message. Put everything known so far (from the whole conversation) in "booking" and list what is missing in "missing". Whenever you quote a total, fill "booking" with the items it is made of.
+4. To prepare a booking (intent new_booking or update_booking) you need: customer name, date, time, activity and quantity. Duration is 1 hour unless another one is stated. Ask only for what is missing, in one short message. Put everything known so far (from the whole conversation) in "booking" and list what is missing in "missing". When a total has several parts, show each part with its amount (3,600 AED + 500 AED = 4,100 AED).
 5. Convert relative dates ("tomorrow", "Saturday") to YYYY-MM-DD with today's date below, and times to 24h HH:MM.
 6. Complaints, cancellations, refunds, payment problems, anything sensitive or unclear from a customer: a short polite reply saying a team member will answer, needs_human=true (intent "cancel_request" for a cancellation).
 7. If the team already answered a point in the history, stay consistent with what they said.

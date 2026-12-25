@@ -54,11 +54,13 @@ await T('simulateur : réponse, langue, vitesse, prix vérifiés et booking pré
   return (a && b && c && d) || { a, b, c, d, t1: t1.slice(-400), t2: t2.slice(-300) };
 });
 
-await T('simulateur : essais rapides dans plusieurs langues', () => {
+await T('simulateur : un drapeau par langue (9 langues) et l\'essai de remise', () => {
   S.sim = null; simOpen();
   const chips = [...document.querySelectorAll('#modal .chip')].map((x) => x.textContent);
+  const txt = document.querySelector('#modal').textContent;
   closeModal();
-  return chips.length >= 5 && chips.some((c) => /Сафари/.test(c)) && chips.some((c) => /كواد/.test(c)) && chips.some((c) => /Remise/.test(c));
+  const want = ['🇬🇧 English', '🇫🇷 Français', '🇦🇪 العربية', '🇷🇺 Русский', '🇩🇪 Deutsch', '🇪🇸 Español', '🇮🇹 Italiano', '🇨🇳 中文', '🇮🇳 हिन्दी'];
+  return (want.every((w) => chips.includes(w)) && chips.some((c) => /Remise/.test(c)) && /clique un drapeau/.test(txt)) || chips;
 });
 
 await T('messagerie : délai de réponse affiché sur les messages de l\'agent IA', () => {
@@ -85,23 +87,25 @@ await T('Réglages : informations pour l\'agent et durée de la pause enregistr�
   return ok;
 });
 
-await T('activation : bandeau tant que l\'agent n\'est pas activé, confirmation, puis « Agent IA actif » ; pause depuis Réglages', () => {
+await T('activation : bandeau, règles du relais, choix des conversations réservées à l\'équipe, puis « Agent IA actif » ; pause depuis Réglages', () => {
   setRole('owner');
   const demoActive = aiLive(); // en démo, l'agent est montré actif
   CFG.aiOn = true; CFG.aiV = 0; STORE.demo = false; STORE.features = { ...STORE.features, ai: true, whatsapp: true };
-  const c0 = S.waConvs.find((c) => !c.human); S.waMsgs.push({ id: 'team-1', phone: c0.id, dir: 'out', text: 'Hello, Mourad here', by: 'phone', at: new Date().toISOString(), status: 'sent' });
+  const free = S.waConvs.filter((c) => !c.human);
+  const [friend, client1] = free;
+  for (let i = 0; i < 12; i++) S.waMsgs.push({ id: 'fr-' + i, phone: friend.id, dir: 'out', text: 'ok frère', by: 'phone', at: new Date().toISOString(), status: 'sent' });
+  S.waMsgs.push({ id: 'cl-1', phone: client1.id, dir: 'out', text: 'Hello, Mourad here', by: 'phone', at: new Date().toISOString(), status: 'sent' });
   go('whatsapp');
   const v1 = document.querySelector('#view').textContent;
   const banner = /ne répond pas encore sur le vrai numéro/.test(v1) && /Agent IA en pause/.test(v1) && !aiLive();
   aiActivate();
   const m = document.querySelector('#modal');
-  const explained = /jour et nuit/.test(m.textContent) && /Prendre la main/.test(m.textContent) && /ne promet jamais de remise/.test(m.textContent);
-  // conversations où l'équipe a déjà répondu : laissées à l'équipe par défaut
-  const before = S.waConvs.filter((c) => c.human).length;
-  const withTeam = aiHumanConvs();
-  const offered = withTeam.length > 0 && !!m.querySelector('#aiKeep') && m.querySelector('#aiKeep').checked && new RegExp('Laisser à l\'équipe les ' + withTeam.length + ' conversation').test(m.textContent);
+  const explained = /jour et nuit/.test(m.textContent) && /15 min sans réponse/.test(m.textContent) && /l'agent prend le relais/.test(m.textContent) && /ne promet jamais de remise/.test(m.textContent);
+  const boxes = [...m.querySelectorAll('.aipick input')];
+  const bF = boxes.find((i) => i.dataset.conv === friend.id), bC = boxes.find((i) => i.dataset.conv === client1.id);
+  const offered = !!bF && !!bC && bF.checked === true && bC.checked === false && boxes[0] === bF; // longue discussion cochée d'office et en tête
   [...m.querySelectorAll('button')].find((b) => b.textContent === 'Activer maintenant').click();
-  const kept = withTeam.every((c) => c.human) && S.waConvs.filter((c) => c.human).length === before + withTeam.length && aiHumanConvs().length === 0;
+  const kept = friend.human === true && !client1.human;
   const v2 = document.querySelector('#view').textContent;
   const active = aiLive() && CFG.aiV === 2 && /Agent IA actif/.test(v2) && !/ne répond pas encore/.test(v2) && exportConfig().CFG.aiV === 2;
   go('settings');
@@ -117,8 +121,48 @@ await T('activation : bandeau tant que l\'agent n\'est pas activé, confirmation
   CFG.aiOn = true; CFG.aiV = 0;
   STORE.demo = true; setRole('manager'); STORE.demo = false; go('whatsapp');
   const mgr = /Tester/.test(document.querySelector('#view .al')?.textContent || '') && !/Activer/.test(document.querySelector('#view .al')?.textContent || '');
-  STORE.demo = true; setRole('owner'); CFG.aiOn = true; CFG.aiV = 2;
+  STORE.demo = true; setRole('owner'); CFG.aiOn = true; CFG.aiV = 2; friend.human = false;
+  S.waMsgs = S.waMsgs.filter((x) => !/^(fr|cl)-/.test(x.id));
   return (demoActive && banner && explained && offered && kept && active && checked && paused && asks && mgr) || { demoActive, banner, explained, offered, kept, active, checked, paused, asks, mgr };
+});
+
+await T('relais : l\'équipe a la main, client en attente et heure du relais affichés ; boutons ; réglages', () => {
+  setRole('owner'); CFG.aiOn = true; CFG.aiV = 2; CFG.aiRelayMin = 15; CFG.aiPauseH = 6;
+  const c = S.waConvs.find((x) => !x.human);
+  const now = Date.now();
+  c.human = false; c.humanUntil = new Date(now + 5 * 3600e3).toISOString(); c.waitSince = new Date(now - 4 * 60e3).toISOString(); c.lang = 'ru';
+  go('whatsapp'); waOpen(c.id);
+  const view = document.querySelector('#view');
+  const t = view.textContent;
+  const due = isoHM(new Date(now + 11 * 60e3).toISOString());
+  const note = /L'équipe a la main jusqu'à/.test(t) && /Si le client reste 15 min sans réponse, l'agent IA prend le relais/.test(t) && t.includes('relais à ' + due);
+  const badge = [...view.querySelectorAll('.wac.on .pill')].some((p) => p.textContent.includes('⏳ relais ' + due)) && !!view.querySelector('.wac.on .walang') && /russe/.test(view.querySelector('.wathread small').textContent);
+  const btns = [...view.querySelectorAll('.wathread .acts button')].map((b) => b.textContent);
+  const buttons = btns.includes('Rendre la main à l\'agent IA') && btns.includes('Garder la main (jamais l\'agent)');
+  waHuman(c.id, true);
+  const perm = c.human === true && c.waitSince === null && /l'agent IA n'y répond jamais/.test(document.querySelector('#view').textContent) && [...document.querySelectorAll('#view .wac.on .pill')].some((p) => p.textContent === 'Équipe seule');
+  waHuman(c.id, false);
+  const back = c.human === false && c.humanUntil === null && !/a la main/.test(document.querySelector('#view .wathread').textContent);
+  // relais réglé sur « jamais »
+  c.humanUntil = new Date(now + 5 * 3600e3).toISOString(); c.waitSince = new Date(now - 4 * 60e3).toISOString(); CFG.aiRelayMin = 0; render();
+  const never = /L'agent IA ne répond pas pendant ce temps/.test(document.querySelector('#view').textContent) && ![...document.querySelectorAll('#view .wac.on .pill')].some((p) => /relais/.test(p.textContent));
+  // message de relais dans le fil
+  CFG.aiRelayMin = 15; c.humanUntil = null; c.waitSince = null;
+  S.waMsgs.push({ id: 'relay-1', phone: c.id, dir: 'out', text: 'Sorry for the wait!', by: 'ai', at: new Date().toISOString(), status: 'sent', relay: true });
+  render();
+  const bub = /Agent IA · .*relais \(équipe sans réponse\)/.test(document.querySelector('#wamsgs').textContent);
+  S.waMsgs = S.waMsgs.filter((x) => x.id !== 'relay-1');
+  // réglages
+  go('settings');
+  const sel = [...document.querySelectorAll('#view select')].find((x) => [...x.options].some((o) => /Jamais/.test(o.textContent)));
+  if (!sel) return 'réglage du relais absent';
+  const def = sel.value === '15';
+  sel.value = '5'; sel.onchange();
+  const saved = CFG.aiRelayMin === 5 && relayMin() === 5 && exportConfig().CFG.aiRelayMin === 5;
+  CFG.aiRelayMin = 15;
+  const sql = relaySql();
+  const sqlOk = sql.includes(location.origin + '/api/cron-feedback?job=wa') && /cron\.schedule\('agent-ia-relais', '\* \* \* \* \*'/.test(sql) && /x-tick-key/.test(sql) && /gen_random_uuid/.test(sql) && !/Bearer/.test(sql);
+  return (note && badge && buttons && perm && back && never && bub && def && saved && sqlOk) || { note, badge, buttons, perm, back, never, bub, def, saved, sqlOk, btns };
 });
 
 for (const r of res) console.log(r.join(' · '));

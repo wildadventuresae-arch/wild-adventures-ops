@@ -6,7 +6,7 @@ import { memDb } from '../api/_lib/db.js';
 import { makeClaude, normDecision, cleanReply } from '../api/_lib/claude.js';
 import { handleIncoming, think, simulate, markHumanFromEcho, markAiError, runRelay, relayStatus, sendManual } from '../api/_lib/agent.js';
 import { withDefaults, aiActive } from '../api/_lib/catalog.js';
-import { amounts, checkAmounts } from '../api/_lib/guard.js';
+import { amounts, checkAmounts, arithmeticErrors } from '../api/_lib/guard.js';
 
 const NOW = Date.parse('2026-12-26T10:00:00Z'); // 14:00 à Dubaï
 const cat = withDefaults({});
@@ -80,6 +80,10 @@ test('API Claude : consignes de langue et de prudence dans le message système, 
   assert.match(sys, /1 to 3 short lines/);
   assert.match(sys, /station ADNOC Al Badayer/);
   assert.match(sys, /X34: Maverick X3 Turbo/);
+  assert.match(sys, /BUGGIES, 4 seats:\n- MR4: [^\n]+\n- X34: [^\n]+\n- SP4: /); // véhicules regroupés par type et nombre de places
+  assert.match(sys, /QUADS:\n- GRZ: Grizzly 350cc · 2 pers\., 2 riders \(Automatic\) — 1h 350 AED, 2h 550 AED/);
+  assert.match(sys, /DIRT BIKES:\n- KTM: /);
+  assert.match(sys, /list EVERY vehicle of that group/);
   assert.equal(reqs[0].messages[1].content, '[team] For 30 min it is 275 AED');
 });
 
@@ -138,6 +142,20 @@ test('contrôle des prix : montants du catalogue et totaux calculés acceptés, 
   assert.equal(checkAmounts('30 minutes: 275 AED', { cat, texts: ['For 30 min we have it morning 275 AED'] }).ok, true); // déjà dit par l'équipe
   assert.equal(checkAmounts('Special price for you: 1,500 AED instead of 1,800 AED', { cat }).ok, true); // 1 500 est un prix du catalogue : la règle « pas de remise » est dans la consigne
   assert.equal(checkAmounts('Sans montant, à demain 16:00 !', { cat }).ok, true);
+  // total en plusieurs parties, sans booking : accepté si chaque partie est vérifiée et écrite dans la réponse
+  assert.equal(checkAmounts('2 × 1,800 AED = 3,600 AED + transport 500 AED = 4,100 AED', { cat }).ok, true);
+  assert.deepEqual(checkAmounts('2 × 1,800 AED = 3,600 AED + transport 500 AED = 4,200 AED', { cat }).bad, [4200]);
+  assert.deepEqual(checkAmounts('Total 4,100 AED', { cat }).bad, [4100]); // les parties ne sont pas montrées : non vérifiable
+  // calculs écrits : le résultat doit être juste, même s'il ressemble à un prix du catalogue
+  assert.deepEqual(arithmeticErrors('3 × 1,800 AED = 5,400 AED'), []);
+  assert.deepEqual(arithmeticErrors('3 × 1,800 AED = 5,600 AED'), [5600]);
+  assert.deepEqual(arithmeticErrors('Для 4 взрослых: 4 × 350 = 1 400 AED'), []);
+  assert.deepEqual(arithmeticErrors('2 x 1 200 AED = 2 600 AED'), [2600]);
+  assert.deepEqual(arithmeticErrors('1,800 AED × 2 = 3,600 AED, à 16:00 demain'), []);
+  assert.deepEqual(arithmeticErrors('Buggy 3,600 AED + transport 500 AED + GoPro 150 AED = 4,250 AED'), []);
+  assert.deepEqual(arithmeticErrors('السعر: ٢ × ٥٥٠ = ١٬٢٠٠ AED'), [1200]);
+  assert.deepEqual(checkAmounts('2 quads: 2 × 500 AED = 1,500 AED', { cat }).bad, [1500]); // 1 500 est un prix du catalogue, mais le calcul est faux
+  assert.equal(checkAmounts('Rendez-vous à 16:00. 2 + 2 = 4 personnes, donc un 4 places.', { cat }).ok, true);
 });
 
 test('contrôle des prix : second passage plus appliqué, puis réponse retenue et conversation « À traiter »', async () => {
