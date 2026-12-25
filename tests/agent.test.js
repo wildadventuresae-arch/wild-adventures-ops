@@ -17,7 +17,7 @@ function deps(seed = {}, claudeAnswers = []) {
   return {
     sent,
     d: {
-      db, now: () => NOW,
+      db, now: () => NOW, aiLive: true,
       wa: {
         sendText: async (to, text) => { sent.push({ to, text, via: 'text' }); return 'wamid.out' + sent.length; },
         send: async (to, text, { lastInAt, template } = {}) => {

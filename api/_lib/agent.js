@@ -6,6 +6,7 @@ import { withDefaults, calc, svcLabel, agentMsg, aed, digits, dubaiDate, dubaiTi
 import { tx, LANGS } from './texts.js';
 import { TEMPLATE_NAMES } from './templates.js';
 import { notifyAll } from './push.js';
+import { checkAmounts } from './guard.js';
 
 // Notification téléphone : jamais bloquante.
 export const ping = (d, msg) => notifyAll(d.db, msg).catch((e) => console.error('push:', e.message));
@@ -13,25 +14,28 @@ export const ping = (d, msg) => notifyAll(d.db, msg).catch((e) => console.error(
 const iso = (d) => new Date(d.now()).toISOString();
 const uid = () => crypto.randomUUID();
 const HISTORY = 16;
+// Mise en service de l'agent IA sur le vrai numéro. À false : les messages sont enregistrés, seul le simulateur répond.
+export const AI_LIVE = false;
+const PAUSE_H = 6; // silence de l'agent IA après une réponse de l'équipe depuis le téléphone (réglable : CFG.aiPauseH)
 
 export async function loadCat(db) { return withDefaults(await db.get('doc', 'config')); }
 async function agentsMap(db) { return Object.fromEntries((await db.list('agent')).map((a) => [a.id, a])); }
 async function findClient(db, phone) { const d = digits(phone); return d ? (await db.list('client')).find((c) => digits(c.phone) === d) || null : null; }
 const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || '';
 
-async function logMsg(db, d, { phone, dir, text, by, waId, via }) {
+async function logMsg(db, d, { phone, dir, text, by, waId, via, extra }) {
   const id = waId || uid();
-  await db.put('wa_msg', id, { id, phone: digits(phone), dir, text, by, via: via || '', at: iso(d), status: dir === 'out' ? 'sent' : 'received' });
+  await db.put('wa_msg', id, { id, phone: digits(phone), dir, text, by, via: via || '', at: iso(d), status: dir === 'out' ? 'sent' : 'received', ...(extra || {}) });
 }
 
 function newConv(phone) {
   return { id: digits(phone), phone: '+' + digits(phone), name: '', role: 'client', agentId: '', stage: 'idle', draftId: null, human: false, humanUntil: null, needsHuman: false, unread: 0, lang: '', history: [], lastAt: null, lastInAt: null, lastText: '' };
 }
-const pushHist = (conv, r, t) => { conv.history = [...(conv.history || []), { r, t }].slice(-HISTORY); };
+const pushHist = (conv, r, t, by) => { conv.history = [...(conv.history || []), by ? { r, t, by } : { r, t }].slice(-HISTORY); };
 
-async function reply(d, conv, text, by = 'ai') {
+async function reply(d, conv, text, by = 'ai', extra) {
   const r = await d.wa.sendText(conv.phone, text);
-  await logMsg(d.db, d, { phone: conv.phone, dir: 'out', text, by, waId: r || undefined });
+  await logMsg(d.db, d, { phone: conv.phone, dir: 'out', text, by, waId: r || undefined, extra: typeof extra === 'function' ? extra() : extra });
   pushHist(conv, 'assistant', text);
   conv.lastAt = iso(d); conv.lastText = text;
 }
@@ -79,71 +83,148 @@ async function handleKeywords(m, conv, cat, d) {
   return null;
 }
 
+// Réflexion de l'agent IA + contrôle des prix. Aucun effet de bord : sert au webhook et au simulateur de l'appli.
+export async function think(ctx, d, opt = {}) {
+  const t0 = Date.now();
+  const texts = [...(ctx.history || []).map((h) => h.t), ctx.text, ctx.cat.CFG?.aiInfo || '', ctx.draft ? JSON.stringify(ctx.draft) : ''];
+  const check = (res) => checkAmounts(res.reply, { cat: ctx.cat, texts, pseudo: res.booking || ctx.draftFull ? applyBooking(structuredClone(ctx.draftFull || blankDraft()), res.booking || {}, ctx.cat) : null });
+  let res = await d.claude.decide(ctx, opt);
+  let g = check(res);
+  let passes = 1;
+  if (!g.ok) { // montant inconnu du catalogue : second passage plus appliqué, puis blocage si le doute persiste
+    passes = 2;
+    res = await d.claude.decide(ctx, { ...opt, effort: 'medium', think: 'adaptive', note: `Your previous draft mentioned ${g.bad.map((n) => n + ' AED').join(', ')}, which is neither a catalog price nor a correct total. Recompute from the catalog (unit price × quantity), or leave the amount out and say the team will confirm the price.` });
+    g = check(res);
+    if (!g.ok) { res.blocked = res.reply; res.reply = ''; res.needs_human = true; }
+  }
+  res.guard = { ok: g.ok, bad: g.bad, passes };
+  res.ms = Date.now() - t0;
+  return res;
+}
+
 export async function handleIncoming(m, d) {
   const db = d.db;
-  if (await db.get('wa_msg', m.id)) return { action: 'duplicate' }; // Meta peut renvoyer le même webhook
-  const cat = await loadCat(db);
-  await logMsg(db, d, { phone: m.from, dir: 'in', text: m.type === 'edit' ? '✏️ ' + (m.text || '(message modifié)') : m.text || `[${m.type}]`, by: 'contact', waId: m.id });
+  const rx = m.rx || Date.now(); // arrivée du webhook : sert à mesurer le délai de réponse
+  const id = digits(m.from);
+  // Une seule attente pour toutes les lectures : chaque aller-retour vers la base retarde la réponse.
+  const [dup, cfg, conv0, agents] = await Promise.all([db.get('wa_msg', m.id), db.get('doc', 'config'), db.get('wa_conv', id), db.list('agent')]);
+  if (dup) return { action: 'duplicate' }; // Meta peut renvoyer le même webhook
+  const cat = withDefaults(cfg);
+  const inText = m.text || `[${m.type}]`;
+  // Écritures lancées sans attendre (journal, conversation) : une erreur y est notée, jamais laissée sans gestionnaire.
+  const pending = [];
+  const bg = (p) => { pending.push(p.catch((e) => console.error('whatsapp, écriture en arrière-plan :', e.message))); };
+  bg(logMsg(db, d, { phone: m.from, dir: 'in', text: m.type === 'edit' ? '✏️ ' + (m.text || '(message modifié)') : inText, by: 'contact', waId: m.id }));
+  const done = async (out) => { await Promise.all(pending); return out; };
+  try {
+    let conv = conv0 || newConv(m.from);
+    const agent = agents.find((a) => a.phone && digits(a.phone) === id) || null;
+    conv.role = agent ? 'agent' : 'client';
+    conv.agentId = agent ? agent.id : '';
+    conv.name = agent ? agent.name : conv.name || m.name || '';
+    conv.lastAt = conv.lastInAt = iso(d);
+    conv.lastText = inText;
+    conv.unread = (conv.unread || 0) + 1;
+    conv.seq = (conv.seq || 0) + 1;
+    const seq = conv.seq;
+    pushHist(conv, 'user', inText);
 
-  const conv = (await db.get('wa_conv', digits(m.from))) || newConv(m.from);
-  const agent = (await db.list('agent')).find((a) => a.phone && digits(a.phone) === digits(m.from)) || null;
-  conv.role = agent ? 'agent' : 'client';
-  conv.agentId = agent ? agent.id : '';
-  conv.name = agent ? agent.name : conv.name || m.name || '';
-  conv.lastAt = conv.lastInAt = iso(d);
-  conv.lastText = m.text || `[${m.type}]`;
-  conv.unread = (conv.unread || 0) + 1;
-  pushHist(conv, 'user', m.text || `[${m.type}]`);
+    // Messages préparés (bouton de la page de confirmation du site, QR code d'accueil) : réponse automatique, même sans l'agent IA.
+    const auto = await handleKeywords(m, conv, cat, d);
+    if (auto) { await db.put('wa_conv', conv.id, conv); return done(auto); }
 
-  // Messages préparés (bouton de la page de confirmation du site, QR code d'accueil) : réponse automatique, même sans l'agent IA.
-  const auto = await handleKeywords(m, conv, cat, d);
-  if (auto) { await db.put('wa_conv', conv.id, conv); return auto; }
+    // Message modifié par le client : on garde le nouveau texte, sans relancer de réponse (il a déjà eu la sienne)
+    if (m.type === 'edit') { await db.put('wa_conv', conv.id, conv); return done({ action: 'edited' }); }
 
-  // Message modifié par le client : on garde le nouveau texte, sans relancer de réponse (il a déjà eu la sienne)
-  if (m.type === 'edit') { await db.put('wa_conv', conv.id, conv); return { action: 'edited' }; }
+    const humanActive = conv.human || (conv.humanUntil && conv.humanUntil > iso(d));
+    const owner = digits(cat.CFG.ownerWa) && digits(cat.CFG.ownerWa) === id; // le responsable qui écrit à son propre numéro
+    if (!cat.CFG.aiOn || !d.claude || humanActive || owner) { await db.put('wa_conv', conv.id, conv); return done({ action: 'logged' }); }
 
-  const humanActive = conv.human || (conv.humanUntil && conv.humanUntil > iso(d));
-  if (!cat.CFG.aiOn || !d.claude || humanActive) { await db.put('wa_conv', conv.id, conv); return { action: 'logged' }; }
+    if (!m.text) {
+      // Note vocale : l'agent demande un message écrit, une fois par demi-journée. Photo, document, position… : rien n'est envoyé.
+      const asked = conv.askedTextAt && d.now() - Date.parse(conv.askedTextAt) < 12 * 3600e3;
+      if (m.type === 'audio' && !asked) { conv.needsHuman = true; conv.askedTextAt = iso(d); await reply(d, conv, tx(conv.lang).textOnly()); }
+      await db.put('wa_conv', conv.id, conv);
+      return done({ action: m.type === 'audio' && !asked ? 'non_text' : 'media_logged' });
+    }
 
-  if (!m.text) {
-    conv.needsHuman = true;
-    await reply(d, conv, tx(conv.lang).textOnly());
+    if (conv.role === 'client' && conv.stage === 'await_feedback' && conv.feedbackBookingId) {
+      const r = await handleFeedback(m, conv, cat, d);
+      await db.put('wa_conv', conv.id, conv);
+      return done(r);
+    }
+
+    if (!AI_LIVE && !d.aiLive) { await db.put('wa_conv', conv.id, conv); return done({ action: 'logged' }); }
+
+    // La conversation est enregistrée tout de suite : un message qui suivrait de près la retrouve à jour.
+    bg(db.put('wa_conv', conv.id, structuredClone(conv)));
+    let draft = conv.draftId ? await db.get('booking', conv.draftId) : null;
+    if (draft && draft.status !== 'draft') draft = null;
+    const now = d.now();
+    const res = await think({
+      role: conv.role, agent, name: conv.name, cat, draft: draft && publicDraft(draft), draftFull: draft, history: conv.history, text: m.text,
+      today: dubaiDate(now), time: dubaiTime(now), weekday: new Date(now + 4 * 3600e3).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' }),
+    }, d);
+
+    // Pendant la réflexion, le client a pu écrire un autre message, ou l'équipe répondre depuis le téléphone.
+    await Promise.all(pending.splice(0));
+    const fresh = await db.get('wa_conv', conv.id);
+    if (fresh && (fresh.seq || 0) > seq) return { action: 'superseded' }; // le message suivant répondra, avec celui-ci dans l'historique
+    if (fresh && (fresh.human || (fresh.humanUntil && fresh.humanUntil > iso(d)))) return { action: 'human_took_over' };
+    if (fresh) conv = fresh;
+
+    conv.lang = res.language || conv.lang || 'en';
+    let action = res.intent;
+    // La réponse part tout de suite ; le brouillon de booking se prépare pendant l'envoi.
+    let sendErr = null;
+    const sent = res.reply ? reply(d, conv, res.reply, 'ai', () => ({ ms: Date.now() - rx, ai: res.meta?.ms ?? res.ms, lag: m.ts ? Math.max(0, Date.now() - m.ts) : null })).catch((e) => { sendErr = e; }) : null;
+    let isNew = false;
+    if ((res.intent === 'new_booking' || res.intent === 'update_booking') && res.booking) {
+      isNew = !draft;
+      draft = await buildDraft(res.booking, draft, { conv, agent, m, cat, d, missing: res.missing || [] });
+      await db.put('booking', draft.id, draft);
+      conv.draftId = draft.id;
+      conv.stage = draft.missing.length ? 'collecting' : 'pending_validation';
+      action = isNew ? 'draft_created' : 'draft_updated';
+    }
+    if (res.intent === 'cancel_request' || res.needs_human) conv.needsHuman = true;
+    await sent;
     await db.put('wa_conv', conv.id, conv);
-    return { action: 'non_text' };
-  }
-
-  if (conv.role === 'client' && conv.stage === 'await_feedback' && conv.feedbackBookingId) {
-    const r = await handleFeedback(m, conv, cat, d);
-    await db.put('wa_conv', conv.id, conv);
-    return r;
-  }
-
-  let draft = conv.draftId ? await db.get('booking', conv.draftId) : null;
-  if (draft && draft.status !== 'draft') draft = null;
-  const now = d.now();
-  const res = await d.claude.decide({
-    role: conv.role, agent, name: conv.name, cat, draft: draft && publicDraft(draft), history: conv.history, text: m.text,
-    today: dubaiDate(now), time: dubaiTime(now), weekday: new Date(now + 4 * 3600e3).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' }),
-  });
-  conv.lang = res.language || conv.lang || 'en';
-  let action = res.intent;
-
-  if ((res.intent === 'new_booking' || res.intent === 'update_booking') && res.booking) {
-    const isNew = !draft;
-    draft = await buildDraft(res.booking, draft, { conv, agent, m, cat, d, missing: res.missing || [] });
-    await db.put('booking', draft.id, draft);
-    conv.draftId = draft.id;
-    conv.stage = draft.missing.length ? 'collecting' : 'pending_validation';
-    action = isNew ? 'draft_created' : 'draft_updated';
+    if (sendErr) throw sendErr; // l'envoi WhatsApp a échoué : signalé au webhook (conversation « À traiter »)
     if (isNew) await ping(d, { title: 'Booking WhatsApp à valider', body: `${draft.client || conv.name || draft.phone} · ${svcLabel(cat, draft)}${draft.date ? ' · ' + fmtLong(draft.date) : ''}`, url: '/#booking', tag: 'draft-' + draft.id });
-  }
-  if (res.intent === 'cancel_request' || res.needs_human) conv.needsHuman = true;
-  if (res.reply) await reply(d, conv, res.reply);
-  await db.put('wa_conv', conv.id, conv);
-  return { action, draftId: conv.draftId, missing: res.missing || [] };
+    else if (res.blocked) await ping(d, { title: 'Agent IA : prix à vérifier', body: `${conv.name || conv.phone} · réponse retenue (montant hors catalogue)`, url: '/#whatsapp', tag: 'guard-' + conv.id });
+    return { action, draftId: conv.draftId, missing: res.missing || [], ms: Date.now() - rx, guard: res.guard };
+  } finally { await Promise.allSettled(pending); }
 }
 
 const publicDraft = (b) => ({ client: b.client, phone: b.phone, date: b.date, time: b.time, dur: b.dur, items: b.items, safari: b.safari, options: b.options, demands: b.demands, paid: b.pays, missing: b.missing });
+
+const blankDraft = () => ({ items: {}, unit: {}, safari: {}, sunit: {}, options: [], oprice: {}, gear: {}, demands: [], pays: [], dur: 60, member: false });
+
+// Applique les détails lus par l'IA sur un booking. Pur (aucun accès à la base) : sert aussi au contrôle des prix et au simulateur.
+export function applyBooking(b, x, cat) {
+  if (x.client_name) b.client = x.client_name;
+  if (x.date) b.date = x.date;
+  if (x.time) b.time = x.time;
+  const dur = x.duration_min || (x.duration_hours === 2 ? 120 : x.duration_hours === 1 ? 60 : x.duration_hours === 0.5 ? 30 : 0);
+  const durChanged = dur && dur !== b.dur;
+  if (dur) b.dur = dur;
+  if (Array.isArray(x.items) && x.items.length) {
+    b.items = {}; b.unit = {};
+    for (const it of x.items) {
+      if (!cat.ACT[it.code] || !(it.qty > 0)) continue;
+      b.items[it.code] = (b.items[it.code] || 0) + it.qty;
+      b.unit[it.code] = it.unit_price > 0 ? it.unit_price : priceOf(cat, it.code, b.dur) ?? 0;
+    }
+  } else if (durChanged) { // la durée change sans que les véhicules soient répétés : prix catalogue de la nouvelle durée
+    for (const k of Object.keys(b.items || {})) b.unit[k] = priceOf(cat, k, b.dur) ?? b.unit[k] ?? 0;
+  }
+  if (x.safari && Object.values(x.safari).some((q) => q > 0)) b.safari = Object.fromEntries(Object.entries(x.safari).filter(([k, q]) => cat.SAFARI[k] && q > 0));
+  if (Array.isArray(x.options)) b.options = [...new Set(x.options.filter((k) => cat.OPTIONS[k]))];
+  if (Array.isArray(x.demands) && x.demands.length) b.demands = x.demands.map((t) => ({ tag: t, detail: '' }));
+  if (x.notes) b.notes = x.notes;
+  return b;
+}
 
 async function buildDraft(x, prev, { conv, agent, m, cat, d, missing }) {
   const b = prev ? structuredClone(prev) : {
@@ -153,26 +234,9 @@ async function buildDraft(x, prev, { conv, agent, m, cat, d, missing }) {
     agentId: agent ? agent.id : '', pct: agent ? +agent.pct || 0 : 0, channel: agent ? 'Agent / plateforme' : 'WhatsApp',
     waFrom: '+' + digits(m.from), waRole: conv.role, waText: '', client: '', phone: '', date: '', time: '',
   };
-  if (x.client_name) b.client = x.client_name;
+  applyBooking(b, x, cat);
   if (conv.role === 'client') b.phone = '+' + digits(m.from);
   else if (x.client_phone) b.phone = x.client_phone;
-  if (x.date) b.date = x.date;
-  if (x.time) b.time = x.time;
-  if (x.duration_hours) b.dur = x.duration_hours === 2 ? 120 : 60;
-  if (Array.isArray(x.items) && x.items.length) {
-    b.items = {}; b.unit = {};
-    for (const it of x.items) {
-      if (!cat.ACT[it.code] || !(it.qty > 0)) continue;
-      b.items[it.code] = (b.items[it.code] || 0) + it.qty;
-      b.unit[it.code] = it.unit_price > 0 ? it.unit_price : priceOf(cat, it.code, b.dur) ?? 0;
-    }
-  } else { // la durée a pu changer : on recalcule les prix catalogue
-    for (const k of Object.keys(b.items)) if (!x.items) b.unit[k] = b.unit[k] ?? priceOf(cat, k, b.dur);
-  }
-  if (x.safari && Object.values(x.safari).some((q) => q > 0)) b.safari = Object.fromEntries(Object.entries(x.safari).filter(([k, q]) => cat.SAFARI[k] && q > 0));
-  if (Array.isArray(x.options)) b.options = [...new Set(x.options.filter((k) => cat.OPTIONS[k]))];
-  if (Array.isArray(x.demands) && x.demands.length) b.demands = x.demands.map((t) => ({ tag: t, detail: '' }));
-  if (x.notes) b.notes = x.notes;
   if (agent && x.paid_to_agent > 0) b.pays = [{ mode: 'agent', amount: +x.paid_to_agent, at: dubaiTime(d.now()) }];
   for (const k of Object.keys(b.items)) if (cat.ACT[k]?.gear) b.gear[k] = (b.gear[k] || []).slice(0, b.items[k]);
   const c = await findClient(d.db, b.phone);
@@ -222,6 +286,45 @@ async function handleFeedback(m, conv, cat, d) {
   await d.db.put('booking', b.id, b);
   if (text) await reply(d, conv, text);
   return { action: 'feedback_' + res.sentiment, bookingId: b.id };
+}
+
+/* ---------- Simulateur de l'appli : même réflexion que sur le vrai numéro, rien n'est envoyé ni enregistré ---------- */
+export async function simulate({ history = [], text = '', draft = null, as = 'client', name = '' } = {}, d, opt = {}) {
+  const t0 = Date.now();
+  const cat = await loadCat(d.db);
+  const tDb = Date.now() - t0;
+  const clean = (t) => String(t || '').slice(0, 2000);
+  const hist = [...(Array.isArray(history) ? history : []).filter((h) => h && h.t).map((h) => ({ r: h.r === 'user' ? 'user' : 'assistant', t: clean(h.t), ...(h.by === 'team' ? { by: 'team' } : {}) })), { r: 'user', t: clean(text) }].slice(-HISTORY);
+  const agent = as === 'agent' ? { name: 'Agent test', pct: 20 } : null;
+  const now = d.now();
+  const prev = draft && typeof draft === 'object' ? { ...blankDraft(), ...draft } : null;
+  const res = await think({
+    role: agent ? 'agent' : 'client', agent, name: String(name || '').slice(0, 60), cat, draft: prev && publicDraft(prev), draftFull: prev, history: hist, text: clean(text),
+    today: dubaiDate(now), time: dubaiTime(now), weekday: new Date(now + 4 * 3600e3).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' }),
+  }, d, opt);
+  let next = prev;
+  if ((res.intent === 'new_booking' || res.intent === 'update_booking') && res.booking) {
+    next = applyBooking(structuredClone(prev || { ...blankDraft(), client: '', date: '', time: '' }), res.booking, cat);
+    next.missing = res.missing || [];
+  }
+  const c = next ? calc(cat, next) : null;
+  return {
+    reply: res.reply, blocked: res.blocked || '', language: res.language, intent: res.intent, needs_human: !!res.needs_human, missing: res.missing || [], guard: res.guard,
+    draft: next,
+    summary: next ? { label: svcLabel(cat, next), dur: next.dur, date: next.date || '', time: next.time || '', client: next.client || '', total: c.total, options: (next.options || []).map((k) => cat.OPTIONS[k]?.[0] || k) } : null,
+    ms: { total: Date.now() - t0, ai: res.meta?.ms ?? null, db: tDb }, model: res.meta?.model || '', tokens: { in: res.meta?.tokensIn ?? null, out: res.meta?.tokensOut ?? null },
+    region: process.env.VERCEL_REGION || '', live: AI_LIVE && !!cat.CFG.aiOn,
+  };
+}
+
+// L'agent IA n'a pas pu répondre (panne de l'API, clé, quota…) : la conversation passe en « À traiter » et l'erreur est gardée pour le diagnostic.
+export async function markAiError(m, e, d) {
+  const msg = String(e?.message || e).slice(0, 300);
+  await d.db.putSecret('wa_last_error', JSON.stringify({ at: iso(d), de: digits(m.from), erreur: msg })).catch(() => {});
+  const conv = await d.db.get('wa_conv', digits(m.from));
+  if (!conv) return;
+  conv.needsHuman = true;
+  await d.db.put('wa_conv', conv.id, conv);
 }
 
 /* ---------- Validation par la réception : agenda + confirmation ---------- */
@@ -317,7 +420,7 @@ export async function sendManual(phone, text, by, d) {
   const conv = (await d.db.get('wa_conv', digits(phone))) || newConv(phone);
   const id = await d.wa.sendText(conv.phone, text);
   await logMsg(d.db, d, { phone, dir: 'out', text, by: 'staff:' + (by || ''), waId: id || undefined });
-  conv.human = true; conv.needsHuman = false; conv.unread = 0; conv.lastAt = iso(d); conv.lastText = text; pushHist(conv, 'assistant', text);
+  conv.human = true; conv.needsHuman = false; conv.unread = 0; conv.lastAt = iso(d); conv.lastText = text; pushHist(conv, 'assistant', text, 'team');
   await d.db.put('wa_conv', conv.id, conv);
   return { ok: true };
 }
@@ -326,8 +429,10 @@ export async function sendManual(phone, text, by, d) {
 export async function markHumanFromEcho(e, d) {
   const conv = await d.db.get('wa_conv', digits(e.to));
   if (!conv) return;
-  conv.humanUntil = new Date(d.now() + 6 * 3600e3).toISOString(); // l'agent IA se tait 6 h dans cette conversation
-  if (e.text) { pushHist(conv, 'assistant', e.text); await logMsg(d.db, d, { phone: e.to, dir: 'out', text: e.text, by: 'phone' }); }
+  const cfg = (await loadCat(d.db)).CFG;
+  const h = +cfg.aiPauseH > 0 ? +cfg.aiPauseH : PAUSE_H;
+  conv.humanUntil = new Date(d.now() + h * 3600e3).toISOString(); // l'agent IA se tait dans cette conversation (6 h par défaut)
+  if (e.text) { pushHist(conv, 'assistant', e.text, 'team'); await logMsg(d.db, d, { phone: e.to, dir: 'out', text: e.text, by: 'phone' }); }
   conv.lastAt = iso(d);
   await d.db.put('wa_conv', conv.id, conv);
 }

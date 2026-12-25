@@ -4,6 +4,7 @@ import { send, fail, requireStaff } from './_lib/http.js';
 import { makeDb } from './_lib/db.js';
 import { lazyCalendar } from './_lib/calendar.js';
 import { findWabaId } from './_lib/templates.js';
+import { makeClaude } from './_lib/claude.js';
 
 export default async function handler(req, res) {
   try {
@@ -52,6 +53,9 @@ export default async function handler(req, res) {
       const p = await (await fetch(`https://graph.facebook.com/${v}/${process.env.WA_PHONE_NUMBER_ID}?fields=display_phone_number,status,platform_type,webhook_configuration,code_verification_status`, { headers: H })).json();
       out.telephone = p.error ? { ok: false, error: p.error.message } : { ok: true, status: p.status, plateforme: p.platform_type, verification: p.code_verification_status, webhook: p.webhook_configuration || null };
     } catch (e) { out.telephone = { ok: false, error: e.message }; }
+    // Agent IA : un vrai appel minimal (une clé présente ne prouve pas que les réponses partent).
+    try { out.ia = await makeClaude().ping(); } catch (e) { out.ia = { ok: false, error: e.message }; }
+    try { const le = await db.getSecret('wa_last_error'); out.derniereErreurIA = le ? JSON.parse(le) : null; } catch { /* rien */ }
     // Dernier événement reçu par le webhook (preuve que Meta livre, ou pas).
     try { const last = await db.getSecret('wa_last_event'); out.dernierEvenement = last ? JSON.parse(last) : 'aucun événement reçu depuis la mise en place de la trace'; } catch (e) { out.dernierEvenement = { error: e.message }; }
     return send(res, 200, out);

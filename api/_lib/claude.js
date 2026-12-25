@@ -1,30 +1,83 @@
 import { brand } from './brand.js';
 // Agent IA (Claude) : lit les messages WhatsApp et renvoie une décision structurée.
 // Appel direct de l'API Messages, sans dépendance.
+//
+// Les modèles Claude 5.5 et suivants refusent l'appel d'outil forcé (tool_choice « tool ») : la réponse structurée
+// passe donc par les « sorties JSON » (output_config.format), garanties conformes au schéma.
+// Conversation WhatsApp : modèle le plus rapide (Haiku 5.5) en effort « low ». Lecture d'e-mails / agenda : effort « medium ».
 
 const API = 'https://api.anthropic.com/v1/messages';
+export const chatModel = (env = process.env) => env.ANTHROPIC_CHAT_MODEL || 'claude-haiku-5-5';
+export const readModel = (env = process.env) => env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function makeClaude({ apiKey = process.env.ANTHROPIC_API_KEY, model = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5', fetchImpl = fetch } = {}) {
+export function makeClaude({ apiKey = process.env.ANTHROPIC_API_KEY, model, fetchImpl = fetch } = {}) {
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY manquant');
-  async function tool(system, messages, toolDef) {
-    const r = await fetchImpl(API, {
-      method: 'POST',
-      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: 1200, system, messages, tools: [toolDef], tool_choice: { type: 'tool', name: toolDef.name } }),
-    });
-    const j = await r.json();
-    if (!r.ok) throw new Error('Claude: ' + (j.error?.message || r.status));
-    const use = (j.content || []).find((c) => c.type === 'tool_use');
-    if (!use) throw new Error('Claude: pas de décision');
-    return use.input;
+
+  // Un appel = un objet JSON conforme au schéma. meta : durée, modèle, jetons (pour le suivi de la vitesse et du coût).
+  async function ask({ model: mdl, system, messages, schema, effort = 'low', think = 'adaptive', maxTokens = 1500, timeoutMs = 20000 }) {
+    const body = { model: mdl, max_tokens: maxTokens, system, messages, output_config: { effort, format: { type: 'json_schema', schema } } };
+    // « Sans réflexion » n'existe que sur Haiku 5.5 ; les autres modèles renvoient une erreur 400.
+    if (think === 'off' && /haiku/i.test(mdl)) body.thinking = { type: 'disabled' };
+    const t0 = Date.now();
+    let r, j;
+    for (let attempt = 0; ; attempt++) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), timeoutMs);
+      try {
+        r = await fetchImpl(API, {
+          method: 'POST', signal: ctl.signal,
+          headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        j = await r.json().catch(() => ({}));
+      } catch (e) {
+        clearTimeout(timer);
+        if (attempt === 0 && Date.now() - t0 < 4000) continue; // coupure réseau immédiate : un nouvel essai
+        throw new Error('Claude: ' + (e.name === 'AbortError' ? 'délai dépassé' : e.message));
+      }
+      clearTimeout(timer);
+      if (r.ok || attempt > 0) break;
+      if (r.status === 400 && body.thinking) { delete body.thinking; continue; }
+      if ([429, 500, 502, 503, 529].includes(r.status)) { await sleep(350); continue; }
+      break;
+    }
+    if (!r.ok) throw Object.assign(new Error('Claude: ' + (j.error?.message || r.status)), { status: r.status });
+    const meta = { model: j.model || mdl, ms: Date.now() - t0, tokensIn: j.usage?.input_tokens ?? null, tokensOut: j.usage?.output_tokens ?? null, stop: j.stop_reason || '' };
+    if (j.stop_reason === 'refusal') throw Object.assign(new Error('Claude: demande refusée par le modèle'), { meta });
+    const text = (j.content || []).filter((c) => c.type === 'text').map((c) => c.text).pop();
+    if (!text) throw Object.assign(new Error('Claude: pas de réponse (' + (j.stop_reason || '?') + ')'), { meta });
+    let out;
+    try { out = JSON.parse(text); } catch { throw Object.assign(new Error('Claude: réponse incomplète (' + (j.stop_reason || '?') + ')'), { meta }); }
+    return { out, meta };
   }
+
   return {
-    decide: (ctx) => tool(decideSystem(ctx), toMessages(ctx), decideTool(ctx.cat)),
-    classifyFeedback: (ctx) => tool(feedbackSystem(ctx), [{ role: 'user', content: ctx.text }], FEEDBACK_TOOL),
-    readEmail: (ctx) => tool(emailSystem(ctx), [{ role: 'user', content: emailContent(ctx.mail) }], emailTool()),
+    // opt : { model, effort, think, note } — réservés aux essais (simulateur) et au second passage du contrôle des prix.
+    async decide(ctx, opt = {}) {
+      const { out, meta } = await ask({
+        model: opt.model || model || chatModel(), system: decideSystem(ctx, opt.note), messages: toMessages(ctx),
+        schema: decideSchema(ctx.cat), effort: opt.effort || 'low', think: opt.think || 'adaptive', maxTokens: 1500,
+      });
+      return Object.assign(normDecision(out, ctx.cat), { meta });
+    },
+    async classifyFeedback(ctx) {
+      const { out } = await ask({ model: model || chatModel(), system: feedbackSystem(ctx), messages: [{ role: 'user', content: ctx.text }], schema: FEEDBACK_SCHEMA, effort: 'low', maxTokens: 800 });
+      return { ...out, reply: cleanReply(out.reply) };
+    },
+    async readEmail(ctx) {
+      const { out } = await ask({ model: model || readModel(), system: emailSystem(ctx), messages: [{ role: 'user', content: emailContent(ctx.mail) }], schema: emailSchema(ctx.cat), effort: 'medium', maxTokens: 3000, timeoutMs: 25000 });
+      return normEmail(out, ctx.cat);
+    },
+    // Essai minimal pour le diagnostic des connexions.
+    async ping() {
+      const { out, meta } = await ask({ model: model || chatModel(), system: 'Reply with ok=true.', messages: [{ role: 'user', content: 'ping' }], schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false }, effort: 'low', think: 'off', maxTokens: 200 });
+      return { ok: out.ok === true, model: meta.model, ms: meta.ms };
+    },
   };
 }
 
+/* ---------- Catalogue ---------- */
 function catalogText(cat) {
   const acts = Object.entries(cat.ACT).filter(([, a]) => !a.off).map(([k, a]) => `- ${k}: ${a.name} (${a.tier}) — ${[[30, '30min'], [60, '1h'], [120, '2h']].filter(([d]) => a.p?.[d] != null && a.p[d] !== '').map(([d, l]) => l + ' ' + a.p[d] + ' AED').join(', ') || 'price on request'}`).join('\n');
   const saf = Object.entries(cat.SAFARI).map(([k, [n, p]]) => `- ${k}: ${n} — ${p} AED`).join('\n');
@@ -32,95 +85,154 @@ function catalogText(cat) {
   return `Vehicles (code: name — price per vehicle):\n${acts}\nDesert safari (per person unless private car):\n${saf}\nOptions (extras):\n${opt}\nAll buggies include refreshment, protection, music and sandboard. Quads/bikes include refreshment and protection. Minimum driver age 16. Base: Wild Adventures, Al Badayer (Dubai).`;
 }
 
-function decideSystem(ctx) {
+/* ---------- Conversation WhatsApp ---------- */
+function decideSystem(ctx, note) {
   const who = ctx.role === 'agent'
-    ? `The sender is a registered PARTNER AGENT: "${ctx.agent.name}" (commission ${ctx.agent.pct}%). Agents send bookings for their own customers. Be brief and professional. The agent may give the price they sold and the amount the customer paid them ("paid_to_agent"). Customer phone is optional.`
+    ? `The sender is a registered PARTNER AGENT: "${ctx.agent.name}" (commission ${ctx.agent.pct}%). Agents send bookings for their own customers. Be brief and professional. The agent may give the price they sold (unit_price) and the amount the customer paid them (paid_to_agent). The customer phone is optional.`
     : `The sender is a DIRECT CUSTOMER (no agent, no commission). Their WhatsApp name is "${ctx.name || 'unknown'}" and their phone is the sender number. Be warm and welcoming.`;
-  return `You are the WhatsApp booking assistant of ${brand().name}, a desert activities company in Dubai (buggies, quads, dirt bikes, desert safaris).
+  const info = String(ctx.cat.CFG?.aiInfo || '').trim().slice(0, 4000);
+  return `You are the WhatsApp assistant of ${brand().name}, a desert activities company in Dubai (dune buggies, quads, dirt bikes, desert safaris). You answer on the company's WhatsApp number within seconds, day and night. A human team uses the same number from their phone: history lines starting with "[team]" were typed by them.
+
+LANGUAGE
+- Write "reply" in the language of the sender's LATEST message, whatever it is (English, Arabic, French, Russian, German, Spanish, Italian, Chinese, Hindi, Urdu, Turkish…). If they change language during the conversation, change with them at once.
+- Use their script: Arabic script for Arabic, Cyrillic for Russian… If they write a language in Latin letters (Arabizi, Hinglish), answer the same way.
+- A very short or neutral message ("ok", "👍", a name, a number) keeps the language used so far.
+- "language" = ISO 639-1 code of the language you replied in.
+
+STYLE
+- WhatsApp chat: 1 to 4 short lines, warm and natural, one or two emojis at most. Plain text only: no markdown, no asterisks, no headings.
+- Amounts always as digits followed by "AED" (e.g. 1,800 AED), in every language.
+- When quantity and duration are known, give the total and how it is made (unit price × quantity). State only catalog prices and totals built from them: no per-person split, no estimate.
+
+WHAT YOU KNOW — the only source of truth
+${catalogText(ctx.cat)}${info ? `\n\nMore information from the team:\n${info}` : ''}
+
+RULES
+1. Use only the prices and facts above. Anything not listed (another activity, a duration with no price, availability, a policy, a detail you are not sure about): do not guess. Say the team will confirm it shortly and set needs_human=true.
+2. Never offer, accept or hint at a discount, a free extra or a special price, even if the customer insists. Say the manager will look at it and set needs_human=true.
+3. You cannot check availability or confirm a booking. When a request is complete, say it is noted and that the team will confirm shortly in this chat. Never write that it is confirmed or booked.
+4. To prepare a booking you need: customer name, date, time, activity and quantity. Duration is 1 hour unless another one is stated. Ask only for what is missing, in one short message. Put everything known so far (from the whole conversation) in "booking" and list what is missing in "missing". Whenever you quote a total, fill "booking" with the items it is made of.
+5. Convert relative dates ("tomorrow", "Saturday") to YYYY-MM-DD with today's date below, and times to 24h HH:MM.
+6. Complaints, cancellations, refunds, payment problems, anything sensitive or unclear: a short polite reply saying a team member will answer, needs_human=true (intent "cancel_request" for a cancellation).
+7. Not a customer conversation — personal chat, messages for the owner or the staff (friends, family, suppliers, drivers, guides, other companies), advertising, job requests, spam: send nothing. Set intent "ignore" and reply "". Do the same when the history reads like a personal or internal conversation with the team.
+8. If the team already answered a point in the history, stay consistent with what they said.
+
 ${who}
-Today in Dubai: ${ctx.today} (${ctx.weekday}), current time ${ctx.time}.
-
-${catalogText(ctx.cat)}
-
-Your job:
-1. Understand the message (and the conversation so far) and extract booking details into the decide tool.
-2. Essential details for a booking: customer name, date, time, at least one activity with quantity. Duration is 1 hour unless 2 hours is mentioned.
-3. If essentials are missing, list them in "missing" and write a short reply asking ONLY for them.
-4. When the booking request is complete, reply that you received it and that the team will confirm availability shortly. NEVER say the booking is confirmed: a team member validates every booking.
-5. Questions about prices or activities: answer from the catalog above only. Never invent prices, availability or policies.
-6. Anything else (complaints, cancellations, refunds, complex requests, voice notes): reply politely that a team member will answer, and set needs_human=true.
-7. Reply in the sender's language (set "language" to its ISO code: en, fr, ru, ar, de…). Keep replies short (1–4 lines), friendly, no markdown headings.
-8. Convert relative dates ("tomorrow", "Saturday") to YYYY-MM-DD and times to 24h HH:MM.
-${ctx.draft ? `\nA booking draft is already open for this conversation; update it with any new details (intent update_booking):\n${JSON.stringify(ctx.draft)}` : ''}`;
+Today in Dubai: ${ctx.today} (${ctx.weekday}), current time ${ctx.time}.${ctx.draft ? `\nA booking draft is already open for this conversation; update it with any new details (intent update_booking):\n${JSON.stringify(ctx.draft)}` : ''}${note ? `\n\nIMPORTANT: ${note}` : ''}`;
 }
 
 function toMessages(ctx) {
-  const msgs = (ctx.history || []).map((h) => ({ role: h.r === 'user' ? 'user' : 'assistant', content: h.t || '…' }));
-  // l'API exige une alternance qui commence par "user"
+  const msgs = (ctx.history || []).map((h) => ({ role: h.r === 'user' ? 'user' : 'assistant', content: (h.by === 'team' ? '[team] ' : '') + (h.t || '…') }));
+  // l'API exige une alternance qui commence et finit par "user"
   const out = [];
   for (const m of msgs) { if (out.length && out[out.length - 1].role === m.role) out[out.length - 1].content += '\n' + m.content; else out.push({ ...m }); }
   while (out.length && out[0].role !== 'user') out.shift();
+  while (out.length && out[out.length - 1].role !== 'user') out.pop();
   if (!out.length) out.push({ role: 'user', content: ctx.text || '' });
   return out;
 }
 
-function decideTool(cat) {
+// Schéma strict : toutes les propriétés obligatoires (valeur vide = inconnu), « reply » en tête pour être écrit en premier.
+function decideSchema(cat) {
+  const S = { type: 'string' };
   return {
-    name: 'decide',
-    description: 'Record what to do with the incoming WhatsApp message.',
-    input_schema: {
-      type: 'object',
-      properties: {
-        intent: { type: 'string', enum: ['new_booking', 'update_booking', 'question', 'cancel_request', 'other'] },
-        language: { type: 'string', description: 'ISO 639-1 code of the sender language' },
-        reply: { type: 'string', description: 'Message to send back to the sender' },
-        booking: {
+    type: 'object',
+    properties: {
+      language: { type: 'string', description: 'ISO 639-1 code of the language of the reply (en, fr, ar, ru, de, es, it, zh, hi…)' },
+      reply: { type: 'string', description: 'WhatsApp message to send back, in the language of the sender\'s latest message. Empty string when nothing must be sent.' },
+      intent: { type: 'string', enum: ['new_booking', 'update_booking', 'question', 'cancel_request', 'other', 'ignore'] },
+      needs_human: { type: 'boolean' },
+      missing: { type: 'array', items: { type: 'string', enum: ['client_name', 'date', 'time', 'activity', 'quantity'] } },
+      booking: {
+        anyOf: [{ type: 'null' }, {
           type: 'object',
           properties: {
-            client_name: { type: 'string' },
-            client_phone: { type: 'string' },
-            date: { type: 'string', description: 'YYYY-MM-DD' },
-            time: { type: 'string', description: 'HH:MM 24h' },
-            duration_hours: { type: 'integer', enum: [1, 2] },
-            items: { type: 'array', items: { type: 'object', properties: { code: { type: 'string', enum: Object.keys(cat.ACT) }, qty: { type: 'integer' }, unit_price: { type: 'number', description: 'Only if the agent states a specific price per vehicle' } }, required: ['code', 'qty'] } },
-            safari: { type: 'object', properties: Object.fromEntries(Object.keys(cat.SAFARI).map((k) => [k, { type: 'integer' }])) },
+            client_name: { type: 'string', description: 'Empty if unknown' },
+            client_phone: { type: 'string', description: 'Only when an agent gives their customer\'s phone, else empty' },
+            date: { type: 'string', description: 'YYYY-MM-DD, empty if unknown' },
+            time: { type: 'string', description: 'HH:MM 24h, empty if unknown' },
+            duration_min: { type: 'integer', enum: [0, 30, 60, 120], description: '0 if not stated' },
+            items: { type: 'array', items: { type: 'object', properties: { code: { type: 'string', enum: Object.keys(cat.ACT) }, qty: { type: 'integer' }, unit_price: { type: 'number', description: 'Only when an agent states the price they sold per vehicle, else 0' } }, required: ['code', 'qty', 'unit_price'], additionalProperties: false } },
+            safari: { type: 'array', items: { type: 'object', properties: { code: { type: 'string', enum: Object.keys(cat.SAFARI) }, qty: { type: 'integer', description: 'Number of people (1 for a private car)' } }, required: ['code', 'qty'], additionalProperties: false } },
             options: { type: 'array', items: { type: 'string', enum: Object.keys(cat.OPTIONS) } },
-            demands: { type: 'array', items: { type: 'string' }, description: 'Special requests: beginner, child, birthday, baby seat…' },
-            paid_to_agent: { type: 'number', description: 'Amount the customer already paid to the agent, in AED' },
-            notes: { type: 'string' },
+            demands: { type: 'array', items: S, description: 'Special requests: beginner, child, birthday, baby seat…' },
+            paid_to_agent: { type: 'number', description: 'Amount the customer already paid to the agent in AED, else 0' },
+            notes: S,
           },
-        },
-        missing: { type: 'array', items: { type: 'string', enum: ['client_name', 'date', 'time', 'activity', 'quantity'] } },
-        needs_human: { type: 'boolean' },
+          required: ['client_name', 'client_phone', 'date', 'time', 'duration_min', 'items', 'safari', 'options', 'demands', 'paid_to_agent', 'notes'],
+          additionalProperties: false,
+        }],
       },
-      required: ['intent', 'language', 'reply', 'missing', 'needs_human'],
     },
+    required: ['language', 'reply', 'intent', 'needs_human', 'missing', 'booking'],
+    additionalProperties: false,
   };
 }
 
+// WhatsApp : gras = *texte* (un seul astérisque), pas de titres.
+export function cleanReply(s) {
+  return String(s || '').replace(/^\s*\[team\]\s*/i, '').replace(/\*\*(.+?)\*\*/g, '*$1*').replace(/__(.+?)__/g, '_$1_').replace(/^#{1,6}\s+/gm, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1500);
+}
+
+// Les modèles 5.5 peuvent renvoyer une valeur d'énumération avec une casse différente : on retrouve la clé du catalogue.
+const keyOf = (obj, k) => (obj[k] ? k : Object.keys(obj).find((x) => x.toLowerCase() === String(k || '').toLowerCase()) || null);
+
+// Forme interne de la décision (celle que lit agent.js) : seuls les champs réellement renseignés sont gardés.
+export function normDecision(o, cat) {
+  const res = {
+    intent: ['new_booking', 'update_booking', 'question', 'cancel_request', 'other', 'ignore'].includes(o.intent) ? o.intent : 'other',
+    language: String(o.language || '').trim().toLowerCase().slice(0, 5),
+    reply: cleanReply(o.reply),
+    missing: (Array.isArray(o.missing) ? o.missing : []).filter((x) => ['client_name', 'date', 'time', 'activity', 'quantity'].includes(x)),
+    needs_human: !!o.needs_human,
+  };
+  if (res.intent === 'ignore') res.reply = '';
+  const b = o.booking;
+  if (b && typeof b === 'object') {
+    const k = {};
+    if (String(b.client_name || '').trim()) k.client_name = String(b.client_name).trim().slice(0, 80);
+    if (String(b.client_phone || '').replace(/\D/g, '').length >= 8) k.client_phone = String(b.client_phone).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(b.date || '')) k.date = b.date;
+    if (/^\d{1,2}:\d{2}$/.test(b.time || '')) k.time = b.time.padStart(5, '0');
+    if ([30, 60, 120].includes(b.duration_min)) k.duration_min = b.duration_min;
+    const items = (b.items || []).map((it) => ({ code: keyOf(cat.ACT, it.code), qty: Math.round(+it.qty || 0), ...(it.unit_price > 0 ? { unit_price: +it.unit_price } : {}) })).filter((it) => it.code && it.qty > 0);
+    if (items.length) k.items = items;
+    const saf = {};
+    for (const s of b.safari || []) { const c = keyOf(cat.SAFARI, s.code); if (c && s.qty > 0) saf[c] = (saf[c] || 0) + Math.round(s.qty); }
+    if (Object.keys(saf).length) k.safari = saf;
+    const opts = [...new Set((b.options || []).map((x) => keyOf(cat.OPTIONS, x)).filter(Boolean))];
+    if (opts.length || (Array.isArray(b.options) && (items.length || Object.keys(saf).length))) k.options = opts;
+    const dem = (b.demands || []).map((t) => String(t || '').trim()).filter(Boolean).slice(0, 8);
+    if (dem.length) k.demands = dem;
+    if (b.paid_to_agent > 0) k.paid_to_agent = +b.paid_to_agent;
+    if (String(b.notes || '').trim()) k.notes = String(b.notes).trim().slice(0, 500);
+    if (Object.keys(k).length) res.booking = k;
+  }
+  return res;
+}
+
+/* ---------- Réponse au message de suivi ---------- */
 function feedbackSystem(ctx) {
   return `You read a customer's answer to "How was your experience with ${brand().name} today?" (desert buggy/quad/safari tour in Dubai).
 Classify the sentiment: positive (happy, great, amazing, thumbs up…), neutral (ok, fine, mixed), negative (problem, unhappy, complaint).
-Write a short reply in the customer's language (${ctx.lang || 'detect it'}): if positive, thank them warmly (do NOT include any link, it is added automatically); if neutral or negative, apologise sincerely and say the manager will contact them personally. 1–3 lines, no markdown.`;
+Write a short reply in the customer's language (${ctx.lang || 'detect it'}): if positive, thank them warmly (do NOT include any link, it is added automatically); if neutral or negative, apologise sincerely and say the manager will contact them personally. 1–3 lines, plain text, no markdown.`;
 }
 
-const FEEDBACK_TOOL = {
-  name: 'classify_feedback',
-  description: 'Classify the customer feedback and write the reply.',
-  input_schema: {
-    type: 'object',
-    properties: {
-      sentiment: { type: 'string', enum: ['positive', 'neutral', 'negative'] },
-      language: { type: 'string' },
-      reply: { type: 'string' },
-    },
-    required: ['sentiment', 'language', 'reply'],
+const FEEDBACK_SCHEMA = {
+  type: 'object',
+  properties: {
+    sentiment: { type: 'string', enum: ['positive', 'neutral', 'negative'] },
+    language: { type: 'string', description: 'ISO 639-1 code' },
+    reply: { type: 'string' },
   },
+  required: ['sentiment', 'language', 'reply'],
+  additionalProperties: false,
 };
 
-// Lecture d'un e-mail de réservation (site, GetYourGuide, Viator…) : rien n'est envoyé au client, l'équipe valide.
+/* ---------- Lecture d'un e-mail de réservation (site, GetYourGuide, Viator…) ou d'un événement d'agenda ---------- */
+// Rien n'est envoyé au client, l'équipe valide.
 function emailSystem(ctx) {
-  return `You read e-mails received by ${brand().name}, a desert activities company in Dubai (buggies, quads, dirt bikes, desert safaris), and extract booking information into the read_email tool.
+  return `You read e-mails received by ${brand().name}, a desert activities company in Dubai (buggies, quads, dirt bikes, desert safaris), and extract booking information.
 Today in Dubai: ${ctx.today}.
 
 ${catalogText(ctx.cat)}
@@ -129,45 +241,51 @@ Rules:
 1. kind: "new_booking" for a new reservation/order confirmation, "modification" if an existing booking changes, "cancellation" if it is cancelled, "not_booking" for anything else (newsletters, invoices from suppliers, reviews, payouts, marketing, questions).
 2. source: who sent the booking (website, getyourguide, viator, tripadvisor, klook, headout, musement, civitatis, other).
 3. ref: the booking/order reference exactly as written (e.g. GYG6A2B9XYZ, BR-123456789, order number).
-4. Map the product to catalog codes in items (vehicles) or safari (per person). Only use codes from the catalog. If you cannot map it with confidence, leave items empty and describe the product in product_label.
-5. Dates YYYY-MM-DD, times HH:MM 24h (Dubai time). duration_hours 1 unless 2 hours (or 30 minutes → 0.5) is stated.
+4. Map the product to catalog codes in items (vehicles) or safari (per person, 1 for a private car). Only use codes from the catalog. If you cannot map it with confidence, leave items empty and describe the product in product_label.
+5. Dates YYYY-MM-DD, times HH:MM 24h (Dubai time). duration_hours 1 unless 2 hours (or 30 minutes → 0.5) is stated; 0 when there is no vehicle.
 6. total_price = price paid or to be paid by the customer for this booking, in the stated currency. net_amount = amount the company will receive from the platform, if stated. paid = true only if the e-mail says it is already paid (online payment / prepaid platform booking).
-7. Never invent anything: leave a field out when it is not in the e-mail.`;
+7. Never invent anything: use an empty string, 0 or an empty list when a value is not in the e-mail.`;
 }
 
 function emailContent(m) {
   return `From: ${m.from}\nReply-To: ${m.replyTo || ''}\nSubject: ${m.subject}\nDate: ${m.date}\n\n${String(m.text || '').slice(0, 12000)}`;
 }
 
-function emailTool() {
-  return {
-    name: 'read_email',
-    description: 'Record what this e-mail contains.',
-    input_schema: {
-      type: 'object',
-      properties: {
-        kind: { type: 'string', enum: ['new_booking', 'modification', 'cancellation', 'not_booking'] },
-        source: { type: 'string' },
-        ref: { type: 'string' },
-        client_name: { type: 'string' },
-        client_phone: { type: 'string' },
-        client_email: { type: 'string' },
-        date: { type: 'string', description: 'YYYY-MM-DD' },
-        time: { type: 'string', description: 'HH:MM 24h' },
-        duration_hours: { type: 'number', enum: [0.5, 1, 2] },
-        items: { type: 'array', items: { type: 'object', properties: { code: { type: 'string' }, qty: { type: 'integer' } }, required: ['code', 'qty'] } },
-        safari: { type: 'object', description: 'safari code -> number of people (or 1 for a private car)', additionalProperties: { type: 'integer' } },
-        guests: { type: 'integer' },
-        product_label: { type: 'string', description: 'Product/option name as written in the e-mail' },
-        total_price: { type: 'number' },
-        net_amount: { type: 'number' },
-        currency: { type: 'string' },
-        paid: { type: 'boolean' },
-        pickup: { type: 'string' },
-        language: { type: 'string' },
-        notes: { type: 'string', description: 'Special requests or anything the team must know, short' },
-      },
-      required: ['kind'],
-    },
+function emailSchema(cat) {
+  const S = { type: 'string' }, N = { type: 'number' };
+  const props = {
+    kind: { type: 'string', enum: ['new_booking', 'modification', 'cancellation', 'not_booking'] },
+    source: S, ref: S, client_name: S, client_phone: S, client_email: S,
+    date: { type: 'string', description: 'YYYY-MM-DD or empty' },
+    time: { type: 'string', description: 'HH:MM 24h or empty' },
+    duration_hours: { type: 'number', enum: [0, 0.5, 1, 2] },
+    items: { type: 'array', items: { type: 'object', properties: { code: { type: 'string', enum: Object.keys(cat.ACT) }, qty: { type: 'integer' } }, required: ['code', 'qty'], additionalProperties: false } },
+    safari: { type: 'array', items: { type: 'object', properties: { code: { type: 'string', enum: Object.keys(cat.SAFARI) }, qty: { type: 'integer' } }, required: ['code', 'qty'], additionalProperties: false } },
+    guests: { type: 'integer' },
+    product_label: { type: 'string', description: 'Product/option name as written in the e-mail' },
+    total_price: N, net_amount: N, currency: S,
+    paid: { type: 'boolean' },
+    pickup: S, language: S,
+    notes: { type: 'string', description: 'Special requests or anything the team must know, short' },
   };
+  return { type: 'object', properties: props, required: Object.keys(props), additionalProperties: false };
+}
+
+// Même forme qu'avant pour mail.js et gcalimport.js : champs vides retirés, safari en objet { code: quantité }.
+export function normEmail(o, cat) {
+  const x = { kind: o.kind };
+  for (const k of ['source', 'ref', 'client_name', 'client_phone', 'client_email', 'product_label', 'currency', 'pickup', 'language', 'notes']) if (String(o[k] || '').trim()) x[k] = String(o[k]).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(o.date || '')) x.date = o.date;
+  if (/^\d{1,2}:\d{2}$/.test(o.time || '')) x.time = o.time.padStart(5, '0');
+  if ([0.5, 1, 2].includes(o.duration_hours)) x.duration_hours = o.duration_hours;
+  const items = (o.items || []).map((it) => ({ code: keyOf(cat.ACT, it.code), qty: Math.round(+it.qty || 0) })).filter((it) => it.code && it.qty > 0);
+  if (items.length) x.items = items;
+  const saf = {};
+  for (const s of o.safari || []) { const c = keyOf(cat.SAFARI, s.code); if (c && s.qty > 0) saf[c] = (saf[c] || 0) + Math.round(s.qty); }
+  if (Object.keys(saf).length) x.safari = saf;
+  if (o.guests > 0) x.guests = Math.round(o.guests);
+  if (o.total_price > 0) x.total_price = +o.total_price;
+  if (o.net_amount > 0) x.net_amount = +o.net_amount;
+  if (o.paid === true) x.paid = true;
+  return x;
 }
