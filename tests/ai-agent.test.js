@@ -78,7 +78,7 @@ test('API Claude : consignes de langue et de prudence dans le message système, 
   assert.match(sys, /Never offer, accept or hint at a discount/);
   assert.match(sys, /intent "ignore" and reply ""/);
   assert.match(sys, /never the internal codes/);
-  assert.match(sys, /1 to 3 short lines/);
+  assert.match(sys, /Be SHORT\. Answer only what the customer asked/);
   assert.match(sys, /station ADNOC Al Badayer/);
   assert.match(sys, /X34: Maverick X3 Turbo/);
   assert.match(sys, /BUGGIES, 4 seats:\n- MR4: [^\n]+\n- X34: [^\n]+\n- SP4: /); // véhicules regroupés par type et nombre de places
